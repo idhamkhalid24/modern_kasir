@@ -6,7 +6,9 @@ let cachedKey = "";
 
 export function getEffectiveIntegrations(runtime?: Partial<RuntimeIntegrations>): RuntimeIntegrations {
   const envUrl = import.meta.env.VITE_SUPABASE_URL || "https://gkpiywotgnhqwgjygavk.supabase.co";
-  const envAnon = import.meta.env.VITE_SUPABASE_ANON_KEY || "";
+  const envAnon =
+    import.meta.env.VITE_SUPABASE_ANON_KEY ||
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdrcGl5d290Z25ocXdnanlnYXZrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4NzAxNzAsImV4cCI6MjExMjQ0NjE3MH0.vUOQaO_OXg2VYlGn1obsw3y83ALWBzOXEEJ7e7o9v_A";
   const envMidtrans = import.meta.env.VITE_MIDTRANS_CLIENT_KEY || "";
   const envMidProd = import.meta.env.VITE_MIDTRANS_IS_PRODUCTION === "true";
   const envRepo = import.meta.env.VITE_GITHUB_REPO || "idhamkhalid24/modern_kasir";
