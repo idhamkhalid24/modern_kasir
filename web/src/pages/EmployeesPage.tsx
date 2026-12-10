@@ -1,17 +1,31 @@
 import React, { useRef, useState } from "react";
-import { Camera, MapPin, Plus, Shield, UserCheck } from "lucide-react";
+import { Camera, KeyRound, MapPin, Plus, Shield, UserCheck } from "lucide-react";
 import { usePos } from "../context/PosContext";
 import { getDeviceGpsCoordinates } from "../services/androidBridge";
 import type { UserRole } from "../types/pos";
+import { isAdminRole, ROLE_LABELS } from "../utils/roles";
 
 export function EmployeesPage() {
-  const { employees, saveEmployee, attendances, clockAttendance, activeOutlet, notify } = usePos();
+  const {
+    currentUser,
+    employees,
+    saveEmployee,
+    createStaffAccount,
+    attendances,
+    clockAttendance,
+    notify,
+  } = usePos();
+
+  const canManageStaff = isAdminRole(currentUser?.role);
 
   const [fullName, setFullName] = useState("");
   const [staffEmail, setStaffEmail] = useState("");
+  const [staffPassword, setStaffPassword] = useState("");
   const [staffPhone, setStaffPhone] = useState("");
   const [role, setRole] = useState<UserRole>("cashier");
   const [pinCode, setPinCode] = useState("3333");
+  const [creatingStaff, setCreatingStaff] = useState(false);
+  const [staffError, setStaffError] = useState("");
 
   const [photoPreview, setPhotoPreview] = useState<string>("");
   const [gpsLabel, setGpsLabel] = useState("Belum diambil");
@@ -79,39 +93,54 @@ export function EmployeesPage() {
     setAttNote("");
   };
 
-  const handleAddStaff = async (e: React.FormEvent) => {
+  const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim()) return;
-    await saveEmployee({
-      outletId: activeOutlet.id,
+    setStaffError("");
+    if (!fullName.trim() || !staffEmail.trim() || staffPassword.length < 6) {
+      setStaffError("Nama, Email, dan Password awal minimal 6 karakter wajib diisi.");
+      return;
+    }
+    setCreatingStaff(true);
+    const res = await createStaffAccount({
       fullName: fullName.trim(),
       email: staffEmail.trim().toLowerCase(),
+      password: staffPassword,
       phone: staffPhone.trim(),
       role,
       pinCode: pinCode || "1234",
-      commissionBps: 0,
-      isActive: true,
     });
+    setCreatingStaff(false);
+    if (!res.ok) {
+      setStaffError(res.error || "Gagal membuat akun staf");
+      return;
+    }
     setFullName("");
     setStaffEmail("");
+    setStaffPassword("");
     setStaffPhone("");
   };
 
   return (
     <div className="space-y-5 p-4 lg:p-6">
       <div>
-        <h1 className="text-lg font-bold text-text">Karyawan, Hak Akses & Absensi Foto + GPS</h1>
+        <h1 className="text-lg font-bold text-text">
+          {canManageStaff
+            ? "Karyawan, Akun Multi-HP & Absensi Foto + GPS"
+            : "Absensi Karyawan Foto + GPS"}
+        </h1>
         <p className="text-xs text-text-muted">
-          Kelola PIN akses kasir dan catat kehadiran staf dengan bukti foto & lokasi toko.
+          {canManageStaff
+            ? "Buat akun login untuk HP masing-masing karyawan sesuai perannya dalam 1 database toko."
+            : "Catat kehadiran masuk dan pulang Anda dengan foto kamera dan titik GPS."}
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className={`grid grid-cols-1 gap-4 ${canManageStaff ? "lg:grid-cols-2" : "max-w-xl"}`}>
         {/* Absensi Card */}
         <div className="space-y-3 rounded-lg border border-border bg-surface p-5 shadow-card">
           <div className="flex items-center gap-2 font-bold text-text">
             <UserCheck className="h-5 w-5 text-accent" />
-            <span>Absensi Karyawan</span>
+            <span>Absensi ({currentUser?.fullName})</span>
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -185,7 +214,7 @@ export function EmployeesPage() {
           {attendances.length > 0 && (
             <div className="space-y-2 border-t border-border pt-3">
               <div className="text-xs font-bold uppercase text-text-muted">Log Absensi Terbaru</div>
-              {attendances.slice(0, 5).map((a) => (
+              {attendances.slice(0, 6).map((a) => (
                 <div
                   key={a.id}
                   className="flex items-center justify-between rounded-md bg-bg p-2.5 text-xs"
@@ -211,87 +240,126 @@ export function EmployeesPage() {
           )}
         </div>
 
-        {/* Staff & Roles */}
-        <div className="space-y-4 rounded-lg border border-border bg-surface p-5 shadow-card">
-          <div className="flex items-center gap-2 font-bold text-text">
-            <Shield className="h-5 w-5 text-accent" />
-            <span>Daftar Staf & PIN Akses</span>
-          </div>
-
-          <form onSubmit={handleAddStaff} className="space-y-2">
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <input
-                required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Nama Staf"
-                className="rounded-md border border-border-input px-3 py-2 text-sm"
-              />
-              <select
-                value={role}
-                onChange={(e) => setRole(e.target.value as UserRole)}
-                className="rounded-md border border-border-input px-2.5 py-2 text-sm"
-              >
-                <option value="cashier">Kasir</option>
-                <option value="warehouse">Gudang</option>
-                <option value="manager">Manager</option>
-                <option value="owner">Owner</option>
-              </select>
-              <input
-                value={pinCode}
-                onChange={(e) => setPinCode(e.target.value)}
-                placeholder="PIN 4-6 digit"
-                className="rounded-md border border-border-input px-2.5 py-2 font-mono text-sm"
-              />
+        {/* Staff Account Creation & Roles (Owner / Manager only) */}
+        {canManageStaff && (
+          <div className="space-y-4 rounded-lg border border-border bg-surface p-5 shadow-card">
+            <div className="flex items-center gap-2 font-bold text-text">
+              <Shield className="h-5 w-5 text-accent" />
+              <span>Buat Akun Staf (Login di HP Masing-Masing)</span>
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <input
-                type="email"
-                value={staffEmail}
-                onChange={(e) => setStaffEmail(e.target.value)}
-                placeholder="Email (opsional, untuk login HP staf)"
-                className="rounded-md border border-border px-3 py-2 text-xs sm:col-span-2"
-              />
-              <div className="flex gap-1.5">
+
+            <form onSubmit={handleCreateStaff} className="space-y-2.5">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Nama Lengkap Staf"
+                  className="rounded-md border border-border-input px-3 py-2 text-sm"
+                />
+                <select
+                  value={role}
+                  onChange={(e) => setRole(e.target.value as UserRole)}
+                  className="rounded-md border border-border-input px-2.5 py-2 text-sm"
+                >
+                  <option value="cashier">Kasir (Kasir, Riwayat, Shift, CRM)</option>
+                  <option value="warehouse">Gudang (Produk, Stok Opname, Supplier)</option>
+                  <option value="manager">Manager (Semua Fitur Toko)</option>
+                  <option value="owner">Owner (Akses Penuh)</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  type="email"
+                  required
+                  value={staffEmail}
+                  onChange={(e) => setStaffEmail(e.target.value)}
+                  placeholder="Email Login HP Staf"
+                  className="rounded-md border border-border-input px-3 py-2 text-sm"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={staffPassword}
+                  onChange={(e) => setStaffPassword(e.target.value)}
+                  placeholder="Password Awal (min 6)"
+                  className="rounded-md border border-border-input px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
                 <input
                   value={staffPhone}
                   onChange={(e) => setStaffPhone(e.target.value)}
-                  placeholder="No HP"
-                  className="w-24 rounded-md border border-border px-2.5 py-2 text-xs sm:w-auto sm:flex-1"
+                  placeholder="No WhatsApp / HP"
+                  className="rounded-md border border-border px-3 py-2 text-xs"
                 />
-                <button
-                  type="submit"
-                  className="flex items-center justify-center gap-1 rounded-md bg-accent px-3 py-2 text-xs font-bold text-on-accent"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>Tambah</span>
-                </button>
+                <div className="flex gap-1.5">
+                  <input
+                    value={pinCode}
+                    onChange={(e) => setPinCode(e.target.value)}
+                    placeholder="PIN"
+                    className="w-20 rounded-md border border-border px-2.5 py-2 font-mono text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={creatingStaff}
+                    className="flex flex-1 items-center justify-center gap-1 rounded-md bg-accent px-3 py-2 text-xs font-bold text-on-accent disabled:opacity-50"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>{creatingStaff ? "Membuat..." : "Buat Akun"}</span>
+                  </button>
+                </div>
               </div>
-            </div>
-            <p className="text-[11px] text-text-muted">
-              Login 1 perangkat toko: cukup isi Nama + PIN lalu pakai tombol <b>Ganti Kasir</b>.
-              Login dari HP karyawan sendiri: isi juga Email staf, lalu karyawan daftar/login
-              dengan email itu.
-            </p>
-          </form>
+              {staffError && <p className="text-xs text-danger">{staffError}</p>}
+              <p className="text-[11px] text-text-muted">
+                Setelah akun dibuat, staf tinggal buka KasirKU di HP mereka sendiri dan login pakai
+                <b> Email + Password</b> di atas untuk mengakses 1 database toko yang sama sesuai
+                hak akses perannya.
+              </p>
+            </form>
 
-          <div className="divide-y divide-border rounded-md border border-border">
-            {employees.map((e) => (
-              <div key={e.id} className="flex items-center justify-between px-3 py-2.5 text-sm">
-                <div>
-                  <div className="font-semibold text-text">{e.fullName}</div>
-                  <div className="text-xs text-text-muted">
-                    <span className="uppercase">{e.role}</span>
-                    {e.email ? ` | ${e.email}` : ""}
+            <div className="divide-y divide-border rounded-md border border-border">
+              {employees.map((e) => (
+                <div key={e.id} className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate font-semibold text-text">{e.fullName}</span>
+                      {!e.isActive && (
+                        <span className="rounded-pill bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-danger">
+                          Nonaktif
+                        </span>
+                      )}
+                    </div>
+                    <div className="truncate text-xs text-text-muted">
+                      <span className="font-semibold text-accent">{ROLE_LABELS[e.role]}</span>
+                      {e.email ? ` | ${e.email}` : ""}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-pill bg-bg px-2.5 py-1 font-mono text-xs font-bold text-text">
+                      <KeyRound className="h-3 w-3 text-text-muted" />
+                      {e.pinCode}
+                    </span>
+                    {e.id !== currentUser?.id && (
+                      <button
+                        type="button"
+                        onClick={() => saveEmployee({ ...e, isActive: !e.isActive })}
+                        className={`rounded-md border px-2 py-1 text-[11px] font-semibold ${
+                          e.isActive
+                            ? "border-red-200 text-danger hover:bg-red-50"
+                            : "border-emerald-200 text-success hover:bg-emerald-50"
+                        }`}
+                      >
+                        {e.isActive ? "Nonaktifkan" : "Aktifkan"}
+                      </button>
+                    )}
                   </div>
                 </div>
-                <span className="rounded-pill bg-bg px-2.5 py-1 font-mono text-xs font-bold text-text">
-                  PIN: {e.pinCode}
-                </span>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

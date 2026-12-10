@@ -100,6 +100,14 @@ interface PosContextValue {
   lockOperatorScreen: () => void;
   logout: () => Promise<void>;
   saveEmployee: (emp: Omit<Employee, "id"> & { id?: string }) => Promise<void>;
+  createStaffAccount: (input: {
+    fullName: string;
+    email: string;
+    password: string;
+    phone: string;
+    role: Employee["role"];
+    pinCode: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
 
   categories: Category[];
   products: Product[];
@@ -699,8 +707,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       user: { id: string; email?: string; user_metadata?: Record<string, unknown> },
       preferredOutletName?: string,
       preferredFullName?: string,
-    ): Promise<string> => {
-      if (!supabase) return activeOutlet.id;
+    ): Promise<{ outletId: string; profile: Employee | null }> => {
+      if (!supabase) return { outletId: activeOutlet.id, profile: null };
 
       // Kaitkan otomatis bila email login sudah didaftarkan Owner di daftar staf
       try {
@@ -732,7 +740,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             user_id: user.id,
             outlet_id: createdOutlet.id,
             full_name: defaultOwnerName,
-            email: user.email || "",
+            email: (user.email || "").toLowerCase(),
             role: "owner",
             pin_code: "1234",
           });
@@ -753,26 +761,67 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           receiptFooter: o.receipt_footer || "",
           telegramChatId: o.telegram_chat_id || "",
         }));
+        const primaryOutlet = mappedOutlets[0];
         setOutlets(mappedOutlets);
-        setActiveOutletId(mappedOutlets[0].id);
-        await loadLiveOutletData(mappedOutlets[0].id);
+        setActiveOutletId(primaryOutlet.id);
+        await loadLiveOutletData(primaryOutlet.id);
+
+        // Ambil peran (role) asli user yang sedang login dari tabel profiles
+        const { data: profRows } = await supabase
+          .from("profiles")
+          .select("*")
+          .eq("outlet_id", primaryOutlet.id);
+
+        const userEmail = (user.email || "").toLowerCase();
+        const myProfRow = (profRows || []).find(
+          (p) => p.user_id === user.id || (userEmail && (p.email || "").toLowerCase() === userEmail),
+        );
+        const isOutletOwner = outletRows[0].owner_id === user.id;
+
+        const resolvedProfile: Employee = myProfRow
+          ? {
+              id: myProfRow.id,
+              outletId: primaryOutlet.id,
+              fullName: myProfRow.full_name,
+              email: myProfRow.email || userEmail,
+              phone: myProfRow.phone || "",
+              role: myProfRow.role,
+              pinCode: myProfRow.pin_code || "1234",
+              commissionBps: Number(myProfRow.commission_bps || 0),
+              isActive: myProfRow.is_active,
+            }
+          : {
+              id: user.id,
+              outletId: primaryOutlet.id,
+              fullName:
+                preferredFullName ||
+                String(user.user_metadata?.full_name || "").trim() ||
+                userEmail.split("@")[0] ||
+                "Staf",
+              email: userEmail,
+              phone: "",
+              role: isOutletOwner ? "owner" : "cashier",
+              pinCode: "1234",
+              commissionBps: 0,
+              isActive: true,
+            };
 
         if (deviceInfo.fcmToken) {
           await supabase.from("fcm_tokens").upsert(
             {
-              outlet_id: mappedOutlets[0].id,
+              outlet_id: primaryOutlet.id,
               user_id: user.id,
-              device_label: deviceInfo.model,
+              device_label: `${resolvedProfile.fullName} (${deviceInfo.model})`,
               platform: "android",
               token: deviceInfo.fcmToken,
             },
             { onConflict: "token" },
           );
         }
-        return mappedOutlets[0].id;
+        return { outletId: primaryOutlet.id, profile: resolvedProfile };
       }
 
-      return activeOutlet.id;
+      return { outletId: activeOutlet.id, profile: null };
     },
     [supabase, activeOutlet.id, deviceInfo.fcmToken, deviceInfo.model, loadLiveOutletData],
   );
@@ -783,40 +832,49 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     supabase.auth.getSession().then(async ({ data }) => {
       if (data.session?.user) {
         setSupabaseUserId(data.session.user.id);
-        await syncUserOutletsAndFcm(data.session.user);
+        const res = await syncUserOutletsAndFcm(data.session.user);
+        if (res.profile) {
+          setCurrentUser((prev) => prev || res.profile);
+        }
       }
     });
   }, [supabase, syncUserOutletsAndFcm]);
 
-  // Realtime listener for Midtrans & Telegram Void Approvals
+  // Realtime listener untuk sinkronisasi 1 database bersama di banyak HP secara real-time
   useEffect(() => {
     if (!supabase || !supabaseUserId || !activeOutlet?.id) return;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleSync = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        loadLiveOutletData(activeOutlet.id);
+      }, 300);
+    };
+
+    const filter = `outlet_id=eq.${activeOutlet.id}`;
     const channel = supabase
       .channel(`pos-live-${activeOutlet.id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "products", filter }, scheduleSync)
+      .on("postgres_changes", { event: "*", schema: "public", table: "categories", filter }, scheduleSync)
+      .on("postgres_changes", { event: "*", schema: "public", table: "transactions", filter }, scheduleSync)
+      .on("postgres_changes", { event: "*", schema: "public", table: "shifts", filter }, scheduleSync)
+      .on("postgres_changes", { event: "*", schema: "public", table: "customers", filter }, scheduleSync)
+      .on("postgres_changes", { event: "*", schema: "public", table: "promos", filter }, scheduleSync)
+      .on("postgres_changes", { event: "*", schema: "public", table: "profiles", filter }, scheduleSync)
       .on(
         "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "payments",
-          filter: `outlet_id=eq.${activeOutlet.id}`,
-        },
+        { event: "UPDATE", schema: "public", table: "payments", filter },
         (payload) => {
           const row = payload.new as Record<string, unknown>;
           if (row.status === "settled") {
             notify("success", `Pembayaran Midtrans ${row.midtrans_order_id || ""} LUNAS!`);
-            loadLiveOutletData(activeOutlet.id);
           }
+          scheduleSync();
         },
       )
       .on(
         "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "void_requests",
-          filter: `outlet_id=eq.${activeOutlet.id}`,
-        },
+        { event: "UPDATE", schema: "public", table: "void_requests", filter },
         (payload) => {
           const row = payload.new as Record<string, unknown>;
           if (row.status !== "pending") {
@@ -824,13 +882,14 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
               row.status === "approved" ? "success" : "warning",
               `Void ${row.invoice_no}: ${row.status === "approved" ? "DISETUJUI" : "DITOLAK"} oleh ${row.decided_by || "Owner"}`,
             );
-            loadLiveOutletData(activeOutlet.id);
           }
+          scheduleSync();
         },
       )
       .subscribe();
 
     return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
       supabase.removeChannel(channel);
     };
   }, [supabase, supabaseUserId, activeOutlet?.id, loadLiveOutletData, notify]);
@@ -877,19 +936,26 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: error?.message || "Login gagal" };
       }
       setSupabaseUserId(data.user.id);
-      const outletId = await syncUserOutletsAndFcm(data.user);
-      setCurrentUser({
-        id: data.user.id,
-        outletId,
-        fullName: data.user.user_metadata?.full_name || email.split("@")[0],
-        email,
-        phone: "",
-        role: "owner",
-        pinCode: "1234",
-        commissionBps: 0,
-        isActive: true,
-      });
-      notify("success", "Login Supabase berhasil");
+      const res = await syncUserOutletsAndFcm(data.user);
+      if (res.profile && !res.profile.isActive) {
+        await supabase.auth.signOut();
+        setSupabaseUserId(null);
+        return { ok: false, error: "Akun karyawan ini sedang dinonaktifkan oleh Owner." };
+      }
+      setCurrentUser(
+        res.profile || {
+          id: data.user.id,
+          outletId: res.outletId,
+          fullName: data.user.user_metadata?.full_name || email.split("@")[0],
+          email,
+          phone: "",
+          role: "cashier",
+          pinCode: "1234",
+          commissionBps: 0,
+          isActive: true,
+        },
+      );
+      notify("success", `Login berhasil sebagai ${res.profile?.fullName || email}`);
       return { ok: true };
     },
     [supabase, syncUserOutletsAndFcm, notify],
@@ -911,18 +977,20 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         };
       }
       setSupabaseUserId(data.user.id);
-      const outletId = await syncUserOutletsAndFcm(data.user, outletName, fullName);
-      setCurrentUser({
-        id: data.user.id,
-        outletId,
-        fullName,
-        email,
-        phone: "",
-        role: "owner",
-        pinCode: "1234",
-        commissionBps: 0,
-        isActive: true,
-      });
+      const res = await syncUserOutletsAndFcm(data.user, outletName, fullName);
+      setCurrentUser(
+        res.profile || {
+          id: data.user.id,
+          outletId: res.outletId,
+          fullName,
+          email,
+          phone: "",
+          role: "owner",
+          pinCode: "1234",
+          commissionBps: 0,
+          isActive: true,
+        },
+      );
       notify("success", "Akun & Toko Supabase berhasil dibuat!");
       return { ok: true };
     },
@@ -994,6 +1062,57 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       notify("success", "Data karyawan disimpan");
     },
     [supabase, supabaseUserId, activeOutlet.id, notify],
+  );
+
+  const createStaffAccount = useCallback(
+    async (input: {
+      fullName: string;
+      email: string;
+      password: string;
+      phone: string;
+      role: Employee["role"];
+      pinCode: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (supabase && supabaseUserId) {
+        const res = await invokeEdgeFunction<{
+          ok?: boolean;
+          profile?: Record<string, unknown>;
+          error?: string;
+        }>(supabase, "manage-staff-account", {
+          outlet_id: activeOutlet.id,
+          full_name: input.fullName.trim(),
+          email: input.email.trim().toLowerCase(),
+          password: input.password,
+          phone: input.phone.trim(),
+          role: input.role,
+          pin_code: input.pinCode || "1234",
+        });
+
+        if (res.data?.ok && res.data.profile) {
+          await loadLiveOutletData(activeOutlet.id);
+          notify("success", `Akun staf ${input.fullName} aktif dan siap login di HP karyawan!`);
+          return { ok: true };
+        }
+        return {
+          ok: false,
+          error: res.error || res.data?.error || "Gagal membuat akun staf lewat Edge Function",
+        };
+      }
+
+      // Mode demo lokal
+      await saveEmployee({
+        outletId: activeOutlet.id,
+        fullName: input.fullName.trim(),
+        email: input.email.trim().toLowerCase(),
+        phone: input.phone.trim(),
+        role: input.role,
+        pinCode: input.pinCode || "1234",
+        commissionBps: 0,
+        isActive: true,
+      });
+      return { ok: true };
+    },
+    [supabase, supabaseUserId, activeOutlet.id, loadLiveOutletData, saveEmployee, notify],
   );
 
   const saveProduct = useCallback(
@@ -1991,6 +2110,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         lockOperatorScreen,
         logout,
         saveEmployee,
+        createStaffAccount,
         categories,
         products,
         saveProduct,

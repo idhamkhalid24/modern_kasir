@@ -11,3 +11,6 @@ verify_jwt = true
 
 [functions.telegram-bot]
 verify_jwt = false
+
+[functions.manage-staff-account]
+verify_jwt = true

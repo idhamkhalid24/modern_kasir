@@ -11,6 +11,7 @@ import {
   Smartphone,
 } from "lucide-react";
 import { usePos } from "../context/PosContext";
+import { isAdminRole } from "../utils/roles";
 import {
   listBluetoothPrinters,
   openExternalApkDownload,
@@ -21,6 +22,7 @@ import {
 
 export function SettingsPage() {
   const {
+    currentUser,
     brand,
     deviceInfo,
     updateState,
@@ -121,18 +123,26 @@ export function SettingsPage() {
     notify(res.ok ? "success" : "warning", res.message);
   };
 
+  const canManageAdminSettings = isAdminRole(currentUser?.role);
+
   return (
     <div className="space-y-5 p-4 lg:p-6">
       <div>
-        <h1 className="text-lg font-bold text-text">Pengaturan Backend, Printer & Update GitHub</h1>
+        <h1 className="text-lg font-bold text-text">
+          {canManageAdminSettings
+            ? "Pengaturan Backend, Printer & Update GitHub"
+            : "Pengaturan Printer & Update Aplikasi"}
+        </h1>
         <p className="text-xs text-text-muted">
-          Isi kredensial Supabase, Midtrans, Telegram, dan cek update aplikasi dari GitHub tanpa
-          menghapus data lokal.
+          {canManageAdminSettings
+            ? "Isi kredensial Supabase, Midtrans, Telegram, dan cek update aplikasi dari GitHub tanpa menghapus data lokal."
+            : "Atur printer struk Bluetooth perangkat Anda dan cek pembaruan aplikasi."}
         </p>
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* 1. Kredensial Supabase, Midtrans, GitHub */}
+        {/* 1. Kredensial Supabase, Midtrans, GitHub (Khusus Owner/Manager) */}
+        {canManageAdminSettings && (
         <form
           onSubmit={handleSaveBackend}
           className="space-y-3 rounded-lg border border-border bg-surface p-5 shadow-card"
@@ -296,6 +306,7 @@ export function SettingsPage() {
             Simpan Pengaturan Toko
           </button>
         </form>
+        )}
 
         {/* 3. Printer Thermal & Perangkat */}
         <div className="space-y-3 rounded-lg border border-border bg-surface p-5 shadow-card">

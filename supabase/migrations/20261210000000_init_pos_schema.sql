@@ -55,6 +55,25 @@ as $$
   );
 $$;
 
+-- Helper RLS: pastikan user adalah Owner atau Manager aktif outlet
+create or replace function is_outlet_admin(p_outlet_id uuid)
+returns boolean
+language sql
+security definer
+stable
+as $$
+  select exists (
+    select 1 from outlets o
+    where o.id = p_outlet_id and o.owner_id = auth.uid()
+  ) or exists (
+    select 1 from profiles p
+    where p.outlet_id = p_outlet_id
+      and p.user_id = auth.uid()
+      and p.role in ('owner', 'manager')
+      and p.is_active = true
+  );
+$$;
+
 -- 3. Categories
 create table if not exists categories (
   id uuid primary key default gen_random_uuid(),
@@ -395,7 +414,10 @@ alter table fcm_tokens enable row level security;
 alter table app_config enable row level security;
 
 create policy "outlets_access" on outlets for all using (owner_id = auth.uid() or is_outlet_member(id)) with check (owner_id = auth.uid());
-create policy "profiles_access" on profiles for all using (is_outlet_member(outlet_id)) with check (is_outlet_member(outlet_id));
+create policy "profiles_read" on profiles for select using (is_outlet_member(outlet_id));
+create policy "profiles_admin_insert" on profiles for insert with check (is_outlet_admin(outlet_id));
+create policy "profiles_admin_update" on profiles for update using (is_outlet_admin(outlet_id)) with check (is_outlet_admin(outlet_id));
+create policy "profiles_admin_delete" on profiles for delete using (is_outlet_admin(outlet_id));
 create policy "categories_access" on categories for all using (is_outlet_member(outlet_id)) with check (is_outlet_member(outlet_id));
 create policy "products_access" on products for all using (is_outlet_member(outlet_id)) with check (is_outlet_member(outlet_id));
 create policy "product_units_access" on product_units for all using (is_outlet_member(outlet_id)) with check (is_outlet_member(outlet_id));
@@ -788,3 +810,8 @@ alter publication supabase_realtime add table transactions;
 alter publication supabase_realtime add table payments;
 alter publication supabase_realtime add table void_requests;
 alter publication supabase_realtime add table products;
+alter publication supabase_realtime add table categories;
+alter publication supabase_realtime add table shifts;
+alter publication supabase_realtime add table customers;
+alter publication supabase_realtime add table promos;
+alter publication supabase_realtime add table profiles;

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { usePos } from "../context/PosContext";
 import type { AppScreen } from "../types/pos";
+import { canAccessScreen, ROLE_LABELS } from "../utils/roles";
 
 interface NavItem {
   id: AppScreen;
@@ -68,6 +69,9 @@ export function LayoutShell({
   } = usePos();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const visibleNavItems = NAV_ITEMS.filter((item) =>
+    canAccessScreen(currentUser?.role, item.id),
+  );
 
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-bg lg:flex-row">
@@ -105,7 +109,7 @@ export function LayoutShell({
         </div>
 
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-3">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = screen === item.id;
             return (
@@ -133,7 +137,7 @@ export function LayoutShell({
                 {currentUser?.fullName || "Kasir"}
               </div>
               <div className="text-[11px] uppercase text-text-muted">
-                {currentUser?.role || "cashier"}
+                {ROLE_LABELS[currentUser?.role || "cashier"]}
               </div>
             </div>
             <div className="flex items-center gap-1">
@@ -241,7 +245,7 @@ export function LayoutShell({
 
       {/* Bottom Navigation (Android Phone / Tablet Portrait < 1024px) */}
       <nav className="fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around border-t border-border bg-surface py-1.5 lg:hidden">
-        {NAV_ITEMS.filter((i) => i.mobilePrimary).map((item) => {
+        {visibleNavItems.filter((i) => i.mobilePrimary).map((item) => {
           const Icon = item.icon;
           const active = screen === item.id;
           return (
@@ -302,7 +306,7 @@ export function LayoutShell({
             </div>
 
             <div className="flex-1 space-y-1 overflow-y-auto">
-              {NAV_ITEMS.map((item) => {
+              {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 const active = screen === item.id;
                 return (
