@@ -644,46 +644,92 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     [supabase],
   );
 
+  const syncUserOutletsAndFcm = useCallback(
+    async (
+      user: { id: string; email?: string; user_metadata?: Record<string, unknown> },
+      preferredOutletName?: string,
+      preferredFullName?: string,
+    ): Promise<string> => {
+      if (!supabase) return activeOutlet.id;
+
+      let { data: outletRows } = await supabase.from("outlets").select("*");
+      if (!outletRows || outletRows.length === 0) {
+        const defaultName =
+          preferredOutletName ||
+          String(user.user_metadata?.outlet_name || "").trim() ||
+          "Toko Utama";
+        const defaultOwnerName =
+          preferredFullName ||
+          String(user.user_metadata?.full_name || "").trim() ||
+          user.email?.split("@")[0] ||
+          "Owner";
+
+        const { data: createdOutlet } = await supabase
+          .from("outlets")
+          .insert({ owner_id: user.id, name: defaultName, code: "OUTLET-01" })
+          .select()
+          .single();
+
+        if (createdOutlet) {
+          await supabase.from("profiles").insert({
+            user_id: user.id,
+            outlet_id: createdOutlet.id,
+            full_name: defaultOwnerName,
+            email: user.email || "",
+            role: "owner",
+            pin_code: "1234",
+          });
+          outletRows = [createdOutlet];
+        }
+      }
+
+      if (outletRows && outletRows.length > 0) {
+        const mappedOutlets: Outlet[] = outletRows.map((o) => ({
+          id: o.id,
+          name: o.name,
+          code: o.code,
+          address: o.address || "",
+          phone: o.phone || "",
+          city: o.city || "",
+          taxRateBps: o.tax_rate_bps || 0,
+          receiptHeader: o.receipt_header || "",
+          receiptFooter: o.receipt_footer || "",
+          telegramChatId: o.telegram_chat_id || "",
+        }));
+        setOutlets(mappedOutlets);
+        setActiveOutletId(mappedOutlets[0].id);
+        await loadLiveOutletData(mappedOutlets[0].id);
+
+        if (deviceInfo.fcmToken) {
+          await supabase.from("fcm_tokens").upsert(
+            {
+              outlet_id: mappedOutlets[0].id,
+              user_id: user.id,
+              device_label: deviceInfo.model,
+              platform: "android",
+              token: deviceInfo.fcmToken,
+            },
+            { onConflict: "token" },
+          );
+        }
+        return mappedOutlets[0].id;
+      }
+
+      return activeOutlet.id;
+    },
+    [supabase, activeOutlet.id, deviceInfo.fcmToken, deviceInfo.model, loadLiveOutletData],
+  );
+
   // Sync Supabase Auth session & Realtime listeners
   useEffect(() => {
     if (!supabase) return;
     supabase.auth.getSession().then(async ({ data }) => {
       if (data.session?.user) {
         setSupabaseUserId(data.session.user.id);
-        const { data: outletRows } = await supabase.from("outlets").select("*");
-        if (outletRows && outletRows.length > 0) {
-          const mappedOutlets: Outlet[] = outletRows.map((o) => ({
-            id: o.id,
-            name: o.name,
-            code: o.code,
-            address: o.address,
-            phone: o.phone,
-            city: o.city,
-            taxRateBps: o.tax_rate_bps,
-            receiptHeader: o.receipt_header,
-            receiptFooter: o.receipt_footer,
-            telegramChatId: o.telegram_chat_id || "",
-          }));
-          setOutlets(mappedOutlets);
-          setActiveOutletId(mappedOutlets[0].id);
-          await loadLiveOutletData(mappedOutlets[0].id);
-          // Register FCM token on Android APK
-          if (deviceInfo.fcmToken) {
-            await supabase.from("fcm_tokens").upsert(
-              {
-                outlet_id: mappedOutlets[0].id,
-                user_id: data.session.user.id,
-                device_label: deviceInfo.model,
-                platform: "android",
-                token: deviceInfo.fcmToken,
-              },
-              { onConflict: "token" },
-            );
-          }
-        }
+        await syncUserOutletsAndFcm(data.session.user);
       }
     });
-  }, [supabase, deviceInfo.fcmToken, deviceInfo.model, loadLiveOutletData]);
+  }, [supabase, syncUserOutletsAndFcm]);
 
   // Realtime listener for Midtrans & Telegram Void Approvals
   useEffect(() => {
@@ -774,27 +820,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: error?.message || "Login gagal" };
       }
       setSupabaseUserId(data.user.id);
-      const { data: outletRows } = await supabase.from("outlets").select("*");
-      if (outletRows && outletRows.length > 0) {
-        const mappedOutlets: Outlet[] = outletRows.map((o) => ({
-          id: o.id,
-          name: o.name,
-          code: o.code,
-          address: o.address,
-          phone: o.phone,
-          city: o.city,
-          taxRateBps: o.tax_rate_bps,
-          receiptHeader: o.receipt_header,
-          receiptFooter: o.receipt_footer,
-          telegramChatId: o.telegram_chat_id || "",
-        }));
-        setOutlets(mappedOutlets);
-        setActiveOutletId(mappedOutlets[0].id);
-        await loadLiveOutletData(mappedOutlets[0].id);
-      }
+      const outletId = await syncUserOutletsAndFcm(data.user);
       setCurrentUser({
         id: data.user.id,
-        outletId: outletRows?.[0]?.id || activeOutlet.id,
+        outletId,
         fullName: data.user.user_metadata?.full_name || email.split("@")[0],
         email,
         phone: "",
@@ -806,7 +835,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       notify("success", "Login Supabase berhasil");
       return { ok: true };
     },
-    [supabase, activeOutlet.id, loadLiveOutletData, notify],
+    [supabase, syncUserOutletsAndFcm, notify],
   );
 
   const registerOwnerSupabase = useCallback(
@@ -815,7 +844,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
-        options: { data: { full_name: fullName } },
+        options: { data: { full_name: fullName, outlet_name: outletName } },
       });
       if (error) return { ok: false, error: error.message };
       if (!data.session || !data.user) {
@@ -825,39 +854,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         };
       }
       setSupabaseUserId(data.user.id);
-      const { data: createdOutlet, error: outErr } = await supabase
-        .from("outlets")
-        .insert({ owner_id: data.user.id, name: outletName || "Toko Baru", code: "OUTLET-01" })
-        .select()
-        .single();
-      if (!outErr && createdOutlet) {
-        await supabase.from("profiles").insert({
-          user_id: data.user.id,
-          outlet_id: createdOutlet.id,
-          full_name: fullName,
-          email,
-          role: "owner",
-          pin_code: "1234",
-        });
-        setOutlets([
-          {
-            id: createdOutlet.id,
-            name: createdOutlet.name,
-            code: createdOutlet.code,
-            address: createdOutlet.address || "",
-            phone: createdOutlet.phone || "",
-            city: createdOutlet.city || "",
-            taxRateBps: createdOutlet.tax_rate_bps || 0,
-            receiptHeader: createdOutlet.receipt_header || "",
-            receiptFooter: createdOutlet.receipt_footer || "",
-            telegramChatId: createdOutlet.telegram_chat_id || "",
-          },
-        ]);
-        setActiveOutletId(createdOutlet.id);
-      }
+      const outletId = await syncUserOutletsAndFcm(data.user, outletName, fullName);
       setCurrentUser({
         id: data.user.id,
-        outletId: createdOutlet?.id || activeOutlet.id,
+        outletId,
         fullName,
         email,
         phone: "",
@@ -869,7 +869,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       notify("success", "Akun & Toko Supabase berhasil dibuat!");
       return { ok: true };
     },
-    [supabase, activeOutlet.id, notify],
+    [supabase, syncUserOutletsAndFcm, notify],
   );
 
   const logout = useCallback(async () => {
