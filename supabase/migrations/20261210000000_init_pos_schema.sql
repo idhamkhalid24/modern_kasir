@@ -739,6 +739,40 @@ begin
 end;
 $$;
 
+-- Hubungkan akun karyawan yang login via email dengan profil staf yang sudah didaftarkan Owner
+create or replace function link_my_staff_profile()
+returns jsonb
+language plpgsql
+security definer
+as $$
+declare
+  v_email text;
+  v_count integer := 0;
+begin
+  if auth.uid() is null then
+    return jsonb_build_object('ok', false, 'linked', 0);
+  end if;
+
+  v_email := lower(coalesce(auth.jwt()->>'email', ''));
+  if v_email = '' then
+    return jsonb_build_object('ok', true, 'linked', 0);
+  end if;
+
+  update profiles
+  set user_id = auth.uid(),
+      updated_at = now()
+  where lower(email) = v_email
+    and user_id is null
+    and is_active = true;
+
+  get diagnostics v_count = row_count;
+  return jsonb_build_object('ok', true, 'linked', v_count);
+end;
+$$;
+
+revoke all on function link_my_staff_profile() from public, anon;
+grant execute on function link_my_staff_profile() to authenticated, service_role;
+
 -- Batasi hak eksekusi RPC agar anon key publik tidak bisa memanggil fungsi internal/webhook
 revoke all on function finalize_midtrans_payment(text, text, jsonb) from public, anon, authenticated;
 grant execute on function finalize_midtrans_payment(text, text, jsonb) to service_role;

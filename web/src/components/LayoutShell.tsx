@@ -5,6 +5,7 @@ import {
   Clock,
   CreditCard,
   History,
+  KeyRound,
   LogOut,
   Menu,
   RefreshCw,
@@ -53,6 +54,7 @@ export function LayoutShell({
     activeOutlet,
     setActiveOutletId,
     currentUser,
+    lockOperatorScreen,
     logout,
     isOnline,
     isDemoMode,
@@ -134,14 +136,24 @@ export function LayoutShell({
                 {currentUser?.role || "cashier"}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={logout}
-              title="Keluar"
-              className="rounded-md p-1.5 text-text-muted hover:bg-surface hover:text-danger"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={lockOperatorScreen}
+                title="Ganti Kasir (PIN)"
+                className="rounded-md p-1.5 text-text-muted hover:bg-surface hover:text-accent"
+              >
+                <KeyRound className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={logout}
+                title="Keluar Akun Cloud"
+                className="rounded-md p-1.5 text-text-muted hover:bg-surface hover:text-danger"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
           </div>
           <div className="flex items-center justify-between text-[11px] text-text-muted">
             <span>{isDemoMode ? "Mode Demo Lokal" : "Cloud Supabase"}</span>
@@ -312,17 +324,30 @@ export function LayoutShell({
               })}
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                logout();
-              }}
-              className="mt-4 flex w-full items-center justify-center gap-2 rounded-md border border-red-200 bg-red-50 py-2.5 text-sm font-semibold text-danger"
-            >
-              <LogOut className="h-4 w-4" />
-              <span>Keluar Akun</span>
-            </button>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  lockOperatorScreen();
+                }}
+                className="flex items-center justify-center gap-1.5 rounded-md border border-border bg-bg py-2.5 text-xs font-semibold text-text"
+              >
+                <KeyRound className="h-4 w-4 text-accent" />
+                <span>Ganti Kasir</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  logout();
+                }}
+                className="flex items-center justify-center gap-1.5 rounded-md border border-red-200 bg-red-50 py-2.5 text-xs font-semibold text-danger"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>Keluar Cloud</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

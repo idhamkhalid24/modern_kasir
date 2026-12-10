@@ -76,6 +76,7 @@ interface PosContextValue {
 
   isOnline: boolean;
   isDemoMode: boolean;
+  cloudSessionActive: boolean;
   supabaseConnected: boolean;
   integrations: RuntimeIntegrations;
   saveIntegrations: (next: Partial<RuntimeIntegrations>) => void;
@@ -96,6 +97,7 @@ interface PosContextValue {
     outletName: string,
   ) => Promise<{ ok: boolean; error?: string }>;
   loginDemoUser: (role?: Employee["role"]) => void;
+  lockOperatorScreen: () => void;
   logout: () => Promise<void>;
   saveEmployee: (emp: Omit<Employee, "id"> & { id?: string }) => Promise<void>;
 
@@ -444,33 +446,51 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const loadLiveOutletData = useCallback(
     async (outletId: string) => {
       if (!supabase) return;
-      const [catsRes, prodsRes, unitsRes, tiersRes, custRes, promoRes, txRes, shiftRes, voidRes] =
-        await Promise.all([
-          supabase.from("categories").select("*").eq("outlet_id", outletId).order("sort_order"),
-          supabase.from("products").select("*").eq("outlet_id", outletId).order("name"),
-          supabase.from("product_units").select("*").eq("outlet_id", outletId),
-          supabase.from("wholesale_tiers").select("*").eq("outlet_id", outletId),
-          supabase.from("customers").select("*").eq("outlet_id", outletId).order("name"),
-          supabase.from("promos").select("*").eq("outlet_id", outletId),
-          supabase
-            .from("transactions")
-            .select("*, transaction_items(*), payments(*)")
-            .eq("outlet_id", outletId)
-            .order("created_at", { ascending: false })
-            .limit(80),
-          supabase
-            .from("shifts")
-            .select("*")
-            .eq("outlet_id", outletId)
-            .order("opened_at", { ascending: false })
-            .limit(10),
-          supabase
-            .from("void_requests")
-            .select("*")
-            .eq("outlet_id", outletId)
-            .order("created_at", { ascending: false })
-            .limit(30),
-        ]);
+      const [
+        catsRes,
+        prodsRes,
+        unitsRes,
+        tiersRes,
+        custRes,
+        promoRes,
+        txRes,
+        shiftRes,
+        voidRes,
+        profRes,
+        attRes,
+      ] = await Promise.all([
+        supabase.from("categories").select("*").eq("outlet_id", outletId).order("sort_order"),
+        supabase.from("products").select("*").eq("outlet_id", outletId).order("name"),
+        supabase.from("product_units").select("*").eq("outlet_id", outletId),
+        supabase.from("wholesale_tiers").select("*").eq("outlet_id", outletId),
+        supabase.from("customers").select("*").eq("outlet_id", outletId).order("name"),
+        supabase.from("promos").select("*").eq("outlet_id", outletId),
+        supabase
+          .from("transactions")
+          .select("*, transaction_items(*), payments(*)")
+          .eq("outlet_id", outletId)
+          .order("created_at", { ascending: false })
+          .limit(80),
+        supabase
+          .from("shifts")
+          .select("*")
+          .eq("outlet_id", outletId)
+          .order("opened_at", { ascending: false })
+          .limit(10),
+        supabase
+          .from("void_requests")
+          .select("*")
+          .eq("outlet_id", outletId)
+          .order("created_at", { ascending: false })
+          .limit(30),
+        supabase.from("profiles").select("*").eq("outlet_id", outletId).order("created_at"),
+        supabase
+          .from("attendances")
+          .select("*")
+          .eq("outlet_id", outletId)
+          .order("created_at", { ascending: false })
+          .limit(30),
+      ]);
 
       if (catsRes.data) {
         setCategories(
@@ -640,6 +660,36 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           })),
         );
       }
+      if (profRes.data && profRes.data.length > 0) {
+        setEmployees(
+          profRes.data.map((p) => ({
+            id: p.id,
+            outletId: p.outlet_id,
+            fullName: p.full_name,
+            email: p.email || "",
+            phone: p.phone || "",
+            role: p.role,
+            pinCode: p.pin_code || "1234",
+            commissionBps: Number(p.commission_bps || 0),
+            isActive: p.is_active,
+          })),
+        );
+      }
+      if (attRes.data) {
+        setAttendances(
+          attRes.data.map((a) => ({
+            id: a.id,
+            employeeName: a.employee_name,
+            clockType: a.clock_type,
+            photoDataUrl: a.photo_url || undefined,
+            latitude: a.latitude !== null ? Number(a.latitude) : undefined,
+            longitude: a.longitude !== null ? Number(a.longitude) : undefined,
+            locationLabel: a.location_label || "",
+            note: a.note || "",
+            createdAt: a.created_at,
+          })),
+        );
+      }
     },
     [supabase],
   );
@@ -651,6 +701,13 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       preferredFullName?: string,
     ): Promise<string> => {
       if (!supabase) return activeOutlet.id;
+
+      // Kaitkan otomatis bila email login sudah didaftarkan Owner di daftar staf
+      try {
+        await supabase.rpc("link_my_staff_profile");
+      } catch {
+        // Abaikan jika SQL belum di-update
+      }
 
       let { data: outletRows } = await supabase.from("outlets").select("*");
       if (!outletRows || outletRows.length === 0) {
@@ -872,6 +929,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     [supabase, syncUserOutletsAndFcm, notify],
   );
 
+  const lockOperatorScreen = useCallback(() => {
+    setCurrentUser(null);
+  }, []);
+
   const logout = useCallback(async () => {
     if (supabase && supabaseUserId) {
       await supabase.auth.signOut();
@@ -908,14 +969,31 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const saveEmployee = useCallback(
     async (emp: Omit<Employee, "id"> & { id?: string }) => {
       const id = emp.id || generateUuid();
-      const full: Employee = { ...emp, id };
+      const full: Employee = { ...emp, id, outletId: emp.outletId || activeOutlet.id };
       setEmployees((prev) => {
         const exists = prev.some((e) => e.id === id);
         return exists ? prev.map((e) => (e.id === id ? full : e)) : [...prev, full];
       });
+      if (supabase && supabaseUserId) {
+        const { error } = await supabase.from("profiles").upsert({
+          id,
+          outlet_id: activeOutlet.id,
+          full_name: full.fullName,
+          email: full.email.trim().toLowerCase(),
+          phone: full.phone,
+          role: full.role,
+          pin_code: full.pinCode,
+          commission_bps: full.commissionBps,
+          is_active: full.isActive,
+        });
+        if (error) {
+          notify("warning", `Disimpan lokal, gagal ke Supabase: ${error.message}`);
+          return;
+        }
+      }
       notify("success", "Data karyawan disimpan");
     },
-    [notify],
+    [supabase, supabaseUserId, activeOutlet.id, notify],
   );
 
   const saveProduct = useCallback(
@@ -947,6 +1025,34 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           image_url: prod.imageUrl || "",
           is_active: prod.isActive,
         });
+        await supabase.from("product_units").delete().eq("product_id", id);
+        if (full.units.length > 0) {
+          await supabase.from("product_units").insert(
+            full.units.map((u) => ({
+              id: u.id,
+              product_id: id,
+              outlet_id: activeOutlet.id,
+              unit_name: u.unitName,
+              conversion_qty: u.conversionQty,
+              barcode: u.barcode || "",
+              sell_price_idr: u.sellPriceIdr,
+              is_default: u.isDefault,
+            })),
+          );
+        }
+        await supabase.from("wholesale_tiers").delete().eq("product_id", id);
+        if (full.wholesaleTiers.length > 0) {
+          await supabase.from("wholesale_tiers").insert(
+            full.wholesaleTiers.map((t) => ({
+              id: t.id,
+              product_id: id,
+              outlet_id: activeOutlet.id,
+              min_qty: t.minQty,
+              unit_price_idr: t.unitPriceIdr,
+              label: t.label,
+            })),
+          );
+        }
       }
       notify("success", `Produk "${prod.name}" disimpan`);
     },
@@ -1753,9 +1859,23 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           ...prev,
         ];
       });
+      if (supabase && supabaseUserId) {
+        supabase
+          .from("customers")
+          .upsert({
+            id,
+            outlet_id: activeOutlet.id,
+            name: c.name,
+            phone: c.phone,
+            email: c.email,
+            member_tier: c.memberTier,
+            notes: c.notes,
+          })
+          .then(() => {});
+      }
       notify("success", "Data pelanggan disimpan");
     },
-    [activeOutlet.id, notify],
+    [supabase, supabaseUserId, activeOutlet.id, notify],
   );
 
   const savePromo = useCallback(
@@ -1766,9 +1886,24 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         const full: Promo = { ...p, id, outletId: activeOutlet.id };
         return exists ? prev.map((x) => (x.id === id ? full : x)) : [full, ...prev];
       });
+      if (supabase && supabaseUserId) {
+        supabase
+          .from("promos")
+          .upsert({
+            id,
+            outlet_id: activeOutlet.id,
+            code: p.code,
+            name: p.name,
+            discount_type: p.discountType,
+            discount_value: p.discountValue,
+            min_purchase_idr: p.minPurchaseIdr,
+            active: p.active,
+          })
+          .then(() => {});
+      }
       notify("success", "Promo disimpan");
     },
-    [activeOutlet.id, notify],
+    [supabase, supabaseUserId, activeOutlet.id, notify],
   );
 
   const clockAttendance = useCallback(
@@ -1839,6 +1974,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         applyWebOtaUpdate,
         isOnline,
         isDemoMode,
+        cloudSessionActive: Boolean(supabase && supabaseUserId),
         supabaseConnected: isSupabaseConfigured(integrations),
         integrations,
         saveIntegrations,
@@ -1852,6 +1988,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         loginWithSupabaseEmail,
         registerOwnerSupabase,
         loginDemoUser,
+        lockOperatorScreen,
         logout,
         saveEmployee,
         categories,

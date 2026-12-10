@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Cloud, KeyRound, Lock, Store, UserCheck } from "lucide-react";
 import { usePos } from "../context/PosContext";
 
@@ -13,11 +13,16 @@ export function LoginPage() {
     integrations,
     saveIntegrations,
     supabaseConnected,
+    cloudSessionActive,
+    activeOutlet,
   } = usePos();
 
   const [tab, setTab] = useState<"pin" | "cloud" | "setup">(
-    supabaseConnected ? "cloud" : "pin",
+    cloudSessionActive ? "pin" : supabaseConnected ? "cloud" : "pin",
   );
+  useEffect(() => {
+    if (cloudSessionActive) setTab("pin");
+  }, [cloudSessionActive]);
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState("");
 
@@ -98,6 +103,11 @@ export function LoginPage() {
 
         {tab === "pin" && (
           <div className="space-y-4">
+            {cloudSessionActive && (
+              <div className="rounded-md border border-emerald-200 bg-emerald-50 p-2.5 text-center text-xs font-medium text-success">
+                Cloud aktif ({activeOutlet.name}). Masukkan PIN Staf untuk buka kasir.
+              </div>
+            )}
             <div className="text-center">
               <div className="mb-1 flex items-center justify-center gap-1.5 text-sm font-semibold text-text">
                 <Lock className="h-4 w-4 text-accent" />
@@ -137,29 +147,31 @@ export function LoginPage() {
               ))}
             </div>
 
-            <div className="border-t border-border pt-3">
-              <div className="mb-2 text-center text-xs text-text-muted">
-                Atau langsung uji coba cepat ({employees.length} staf demo tersedia):
+            {!cloudSessionActive && (
+              <div className="border-t border-border pt-3">
+                <div className="mb-2 text-center text-xs text-text-muted">
+                  Atau langsung uji coba cepat ({employees.length} staf demo tersedia):
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => loginDemoUser("owner")}
+                    className="flex items-center justify-center gap-1.5 rounded-md border border-accent bg-teal-50 py-2 text-xs font-semibold text-accent"
+                  >
+                    <UserCheck className="h-4 w-4" />
+                    <span>Demo Owner (1234)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => loginDemoUser("cashier")}
+                    className="flex items-center justify-center gap-1.5 rounded-md border border-border bg-bg py-2 text-xs font-semibold text-text"
+                  >
+                    <Store className="h-4 w-4" />
+                    <span>Demo Kasir (1111)</span>
+                  </button>
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => loginDemoUser("owner")}
-                  className="flex items-center justify-center gap-1.5 rounded-md border border-accent bg-teal-50 py-2 text-xs font-semibold text-accent"
-                >
-                  <UserCheck className="h-4 w-4" />
-                  <span>Demo Owner (1234)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => loginDemoUser("cashier")}
-                  className="flex items-center justify-center gap-1.5 rounded-md border border-border bg-bg py-2 text-xs font-semibold text-text"
-                >
-                  <Store className="h-4 w-4" />
-                  <span>Demo Kasir (1111)</span>
-                </button>
-              </div>
-            </div>
+            )}
           </div>
         )}
 

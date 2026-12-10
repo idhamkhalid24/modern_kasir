@@ -8,6 +8,8 @@ export function EmployeesPage() {
   const { employees, saveEmployee, attendances, clockAttendance, activeOutlet, notify } = usePos();
 
   const [fullName, setFullName] = useState("");
+  const [staffEmail, setStaffEmail] = useState("");
+  const [staffPhone, setStaffPhone] = useState("");
   const [role, setRole] = useState<UserRole>("cashier");
   const [pinCode, setPinCode] = useState("3333");
 
@@ -83,14 +85,16 @@ export function EmployeesPage() {
     await saveEmployee({
       outletId: activeOutlet.id,
       fullName: fullName.trim(),
-      email: "",
-      phone: "",
+      email: staffEmail.trim().toLowerCase(),
+      phone: staffPhone.trim(),
       role,
       pinCode: pinCode || "1234",
       commissionBps: 0,
       isActive: true,
     });
     setFullName("");
+    setStaffEmail("");
+    setStaffPhone("");
   };
 
   return (
@@ -214,39 +218,61 @@ export function EmployeesPage() {
             <span>Daftar Staf & PIN Akses</span>
           </div>
 
-          <form onSubmit={handleAddStaff} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <input
-              required
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="Nama Staf"
-              className="rounded-md border border-border-input px-3 py-2 text-sm"
-            />
-            <select
-              value={role}
-              onChange={(e) => setRole(e.target.value as UserRole)}
-              className="rounded-md border border-border-input px-2.5 py-2 text-sm"
-            >
-              <option value="cashier">Kasir</option>
-              <option value="warehouse">Gudang</option>
-              <option value="manager">Manager</option>
-              <option value="owner">Owner</option>
-            </select>
-            <div className="flex gap-1.5">
+          <form onSubmit={handleAddStaff} className="space-y-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <input
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Nama Staf"
+                className="rounded-md border border-border-input px-3 py-2 text-sm"
+              />
+              <select
+                value={role}
+                onChange={(e) => setRole(e.target.value as UserRole)}
+                className="rounded-md border border-border-input px-2.5 py-2 text-sm"
+              >
+                <option value="cashier">Kasir</option>
+                <option value="warehouse">Gudang</option>
+                <option value="manager">Manager</option>
+                <option value="owner">Owner</option>
+              </select>
               <input
                 value={pinCode}
                 onChange={(e) => setPinCode(e.target.value)}
-                placeholder="PIN"
-                className="w-20 rounded-md border border-border-input px-2.5 py-2 font-mono text-sm"
+                placeholder="PIN 4-6 digit"
+                className="rounded-md border border-border-input px-2.5 py-2 font-mono text-sm"
               />
-              <button
-                type="submit"
-                className="flex flex-1 items-center justify-center gap-1 rounded-md bg-accent px-3 py-2 text-xs font-bold text-on-accent"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Tambah</span>
-              </button>
             </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <input
+                type="email"
+                value={staffEmail}
+                onChange={(e) => setStaffEmail(e.target.value)}
+                placeholder="Email (opsional, untuk login HP staf)"
+                className="rounded-md border border-border px-3 py-2 text-xs sm:col-span-2"
+              />
+              <div className="flex gap-1.5">
+                <input
+                  value={staffPhone}
+                  onChange={(e) => setStaffPhone(e.target.value)}
+                  placeholder="No HP"
+                  className="w-24 rounded-md border border-border px-2.5 py-2 text-xs sm:w-auto sm:flex-1"
+                />
+                <button
+                  type="submit"
+                  className="flex items-center justify-center gap-1 rounded-md bg-accent px-3 py-2 text-xs font-bold text-on-accent"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Tambah</span>
+                </button>
+              </div>
+            </div>
+            <p className="text-[11px] text-text-muted">
+              Login 1 perangkat toko: cukup isi Nama + PIN lalu pakai tombol <b>Ganti Kasir</b>.
+              Login dari HP karyawan sendiri: isi juga Email staf, lalu karyawan daftar/login
+              dengan email itu.
+            </p>
           </form>
 
           <div className="divide-y divide-border rounded-md border border-border">
@@ -254,7 +280,10 @@ export function EmployeesPage() {
               <div key={e.id} className="flex items-center justify-between px-3 py-2.5 text-sm">
                 <div>
                   <div className="font-semibold text-text">{e.fullName}</div>
-                  <div className="text-xs uppercase text-text-muted">{e.role}</div>
+                  <div className="text-xs text-text-muted">
+                    <span className="uppercase">{e.role}</span>
+                    {e.email ? ` | ${e.email}` : ""}
+                  </div>
                 </div>
                 <span className="rounded-pill bg-bg px-2.5 py-1 font-mono text-xs font-bold text-text">
                   PIN: {e.pinCode}
