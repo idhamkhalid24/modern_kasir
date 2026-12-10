@@ -707,8 +707,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       user: { id: string; email?: string; user_metadata?: Record<string, unknown> },
       preferredOutletName?: string,
       preferredFullName?: string,
-    ): Promise<{ outletId: string; profile: Employee | null }> => {
-      if (!supabase) return { outletId: activeOutlet.id, profile: null };
+    ): Promise<{ outletId: string; profile: Employee | null; error?: string }> => {
+      if (!supabase) return { outletId: activeOutlet.id, profile: null, error: "Supabase belum dikonfigurasi" };
 
       // Kaitkan otomatis bila email login sudah didaftarkan Owner di daftar staf
       try {
@@ -717,7 +717,14 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         // Abaikan jika SQL belum di-update
       }
 
-      let { data: outletRows } = await supabase.from("outlets").select("*");
+      let { data: outletRows, error: outletSelectErr } = await supabase.from("outlets").select("*");
+      if (outletSelectErr) {
+        return {
+          outletId: activeOutlet.id,
+          profile: null,
+          error: `Gagal akses database Supabase (${outletSelectErr.message}). Jalankan SQL migrasi & GRANT di Supabase SQL Editor.`,
+        };
+      }
       if (!outletRows || outletRows.length === 0) {
         const defaultName =
           preferredOutletName ||
@@ -729,23 +736,29 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           user.email?.split("@")[0] ||
           "Owner";
 
-        const { data: createdOutlet } = await supabase
+        const { data: createdOutlet, error: createOutletErr } = await supabase
           .from("outlets")
           .insert({ owner_id: user.id, name: defaultName, code: "OUTLET-01" })
           .select()
           .single();
 
-        if (createdOutlet) {
-          await supabase.from("profiles").insert({
-            user_id: user.id,
-            outlet_id: createdOutlet.id,
-            full_name: defaultOwnerName,
-            email: (user.email || "").toLowerCase(),
-            role: "owner",
-            pin_code: "1234",
-          });
-          outletRows = [createdOutlet];
+        if (createOutletErr || !createdOutlet) {
+          return {
+            outletId: activeOutlet.id,
+            profile: null,
+            error: `Gagal membuat outlet di Supabase (${createOutletErr?.message || "unknown"})`,
+          };
         }
+
+        await supabase.from("profiles").insert({
+          user_id: user.id,
+          outlet_id: createdOutlet.id,
+          full_name: defaultOwnerName,
+          email: (user.email || "").toLowerCase(),
+          role: "owner",
+          pin_code: "1234",
+        });
+        outletRows = [createdOutlet];
       }
 
       if (outletRows && outletRows.length > 0) {
@@ -833,12 +846,16 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       if (data.session?.user) {
         setSupabaseUserId(data.session.user.id);
         const res = await syncUserOutletsAndFcm(data.session.user);
+        if (res.error) {
+          notify("danger", res.error);
+          return;
+        }
         if (res.profile) {
-          setCurrentUser((prev) => prev || res.profile);
+          setCurrentUser(res.profile);
         }
       }
     });
-  }, [supabase, syncUserOutletsAndFcm]);
+  }, [supabase, syncUserOutletsAndFcm, notify]);
 
   // Realtime listener untuk sinkronisasi 1 database bersama di banyak HP secara real-time
   useEffect(() => {
@@ -937,25 +954,16 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       }
       setSupabaseUserId(data.user.id);
       const res = await syncUserOutletsAndFcm(data.user);
-      if (res.profile && !res.profile.isActive) {
+      if (res.error || !res.profile) {
+        return { ok: false, error: res.error || "Gagal memuat profil toko dari Supabase" };
+      }
+      if (!res.profile.isActive) {
         await supabase.auth.signOut();
         setSupabaseUserId(null);
         return { ok: false, error: "Akun karyawan ini sedang dinonaktifkan oleh Owner." };
       }
-      setCurrentUser(
-        res.profile || {
-          id: data.user.id,
-          outletId: res.outletId,
-          fullName: data.user.user_metadata?.full_name || email.split("@")[0],
-          email,
-          phone: "",
-          role: "cashier",
-          pinCode: "1234",
-          commissionBps: 0,
-          isActive: true,
-        },
-      );
-      notify("success", `Login berhasil sebagai ${res.profile?.fullName || email}`);
+      setCurrentUser(res.profile);
+      notify("success", `Login berhasil sebagai ${res.profile.fullName} (${res.profile.role})`);
       return { ok: true };
     },
     [supabase, syncUserOutletsAndFcm, notify],
@@ -978,19 +986,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       }
       setSupabaseUserId(data.user.id);
       const res = await syncUserOutletsAndFcm(data.user, outletName, fullName);
-      setCurrentUser(
-        res.profile || {
-          id: data.user.id,
-          outletId: res.outletId,
-          fullName,
-          email,
-          phone: "",
-          role: "owner",
-          pinCode: "1234",
-          commissionBps: 0,
-          isActive: true,
-        },
-      );
+      if (res.error || !res.profile) {
+        return { ok: false, error: res.error || "Gagal membuat outlet toko di Supabase" };
+      }
+      setCurrentUser(res.profile);
       notify("success", "Akun & Toko Supabase berhasil dibuat!");
       return { ok: true };
     },

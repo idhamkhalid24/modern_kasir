@@ -388,6 +388,14 @@ create table if not exists app_config (
 );
 
 -- ============================================================
+-- SCHEMA & TABLE GRANTS (WAJIB untuk Supabase PostgREST + RLS)
+-- ============================================================
+grant usage on schema public to anon, authenticated, service_role;
+grant select, insert, update, delete on all tables in schema public to authenticated, service_role;
+grant usage, select on all sequences in schema public to authenticated, service_role;
+grant select on table app_config to anon;
+
+-- ============================================================
 -- ROW LEVEL SECURITY (RLS)
 -- ============================================================
 alter table outlets enable row level security;
