@@ -1,4 +1,4 @@
-project_id = "your-supabase-project-ref"
+project_id = "gkpiywotgnhqwgjygavk"
 
 [functions.midtrans-create-tx]
 verify_jwt = true

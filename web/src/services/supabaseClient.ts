@@ -5,7 +5,7 @@ let cachedClient: SupabaseClient | null = null;
 let cachedKey = "";
 
 export function getEffectiveIntegrations(runtime?: Partial<RuntimeIntegrations>): RuntimeIntegrations {
-  const envUrl = import.meta.env.VITE_SUPABASE_URL || "";
+  const envUrl = import.meta.env.VITE_SUPABASE_URL || "https://gkpiywotgnhqwgjygavk.supabase.co";
   const envAnon = import.meta.env.VITE_SUPABASE_ANON_KEY || "";
   const envMidtrans = import.meta.env.VITE_MIDTRANS_CLIENT_KEY || "";
   const envMidProd = import.meta.env.VITE_MIDTRANS_IS_PRODUCTION === "true";
