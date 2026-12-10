@@ -267,11 +267,47 @@ export function ShiftsPage() {
 
       {/* Shift History */}
       {shiftHistory.length > 0 && (
-        <div className="overflow-hidden rounded-lg border border-border bg-surface shadow-card">
-          <div className="border-b border-border px-4 py-3 text-sm font-bold text-text">
-            Riwayat Shift Tertutup
+        <>
+          <div className="space-y-2 md:hidden">
+            <div className="text-sm font-bold text-text">Riwayat Shift Tertutup</div>
+            {shiftHistory.map((s) => (
+              <div
+                key={s.id}
+                className="space-y-1.5 rounded-lg border border-border bg-surface p-3.5 text-xs shadow-card"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-text">{s.cashierName}</span>
+                  <span
+                    className={`font-mono font-bold ${
+                      s.discrepancyIdr === 0 ? "text-success" : "text-danger"
+                    }`}
+                  >
+                    Selisih: {formatRupiah(s.discrepancyIdr)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 border-t border-border pt-2 text-[11px]">
+                  <div>
+                    <div className="text-text-muted">Tunai</div>
+                    <div className="font-mono font-semibold">{formatRupiah(s.cashSalesIdr)}</div>
+                  </div>
+                  <div>
+                    <div className="text-text-muted">Non-Tunai</div>
+                    <div className="font-mono font-semibold">{formatRupiah(s.nonCashSalesIdr)}</div>
+                  </div>
+                  <div>
+                    <div className="text-text-muted">Kas Fisik</div>
+                    <div className="font-mono font-bold">{formatRupiah(s.actualCashIdr || 0)}</div>
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
-          <div className="overflow-x-auto">
+
+          <div className="hidden overflow-hidden rounded-lg border border-border bg-surface shadow-card md:block">
+            <div className="border-b border-border px-4 py-3 text-sm font-bold text-text">
+              Riwayat Shift Tertutup
+            </div>
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-bg text-text-muted">
                 <tr>
@@ -303,7 +339,8 @@ export function ShiftsPage() {
               </tbody>
             </table>
           </div>
-        </div>
+          </div>
+        </>
       )}
     </div>
   );

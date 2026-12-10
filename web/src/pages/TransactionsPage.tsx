@@ -130,8 +130,89 @@ export function TransactionsPage() {
         </div>
       )}
 
-      {/* List */}
-      <div className="overflow-hidden rounded-lg border border-border bg-surface shadow-card">
+      {/* Mobile Card List (Tanpa geser samping di HP) */}
+      <div className="space-y-2.5 md:hidden">
+        {filtered.length === 0 ? (
+          <div className="rounded-lg border border-border bg-surface p-6 text-center text-sm text-text-muted">
+            Belum ada transaksi sesuai filter.
+          </div>
+        ) : (
+          filtered.map((tx) => (
+            <div
+              key={tx.id}
+              className="space-y-2 rounded-lg border border-border bg-surface p-3.5 shadow-card"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-mono text-sm font-bold text-text">{tx.invoiceNo}</div>
+                  <div className="truncate text-xs text-text-muted">
+                    {new Date(tx.createdAt).toLocaleString("id-ID", {
+                      dateStyle: "short",
+                      timeStyle: "short",
+                    })}{" "}
+                    | {tx.cashierName}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {statusBadge(tx.status)}
+                  {!tx.synced && (
+                    <span className="rounded-pill bg-slate-100 px-2 py-0.5 text-[10px] text-text-muted">
+                      Lokal
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-border pt-2 text-xs">
+                <div className="text-text-muted">
+                  <div>{tx.customerName}</div>
+                  <div className="font-mono uppercase">{tx.paymentMethod}</div>
+                </div>
+                <div className="font-mono text-base font-bold text-accent">
+                  {formatRupiah(tx.totalIdr)}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                {tx.status === "pending_payment" && isDemoMode && (
+                  <button
+                    type="button"
+                    onClick={() => simulateMidtransSettled(tx.id)}
+                    className="flex-1 rounded-md bg-success py-2 text-xs font-semibold text-white"
+                  >
+                    Lunaskan
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedTx(tx)}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-border bg-bg py-2 text-xs font-semibold text-text"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>Cetak Struk</span>
+                </button>
+                {tx.status === "paid" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVoidTarget(tx);
+                      setVoidType("void");
+                      setVoidReason("");
+                    }}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-red-200 bg-red-50 py-2 text-xs font-semibold text-danger"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Void</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Desktop Table */}
+      <div className="hidden overflow-hidden rounded-lg border border-border bg-surface shadow-card md:block">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-border bg-bg text-xs uppercase text-text-muted">
