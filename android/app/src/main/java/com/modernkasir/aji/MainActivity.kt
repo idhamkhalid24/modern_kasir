@@ -14,6 +14,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -29,6 +30,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var updateManager: UpdateManager
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    private var lastBackPressedMs: Long = 0L
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -85,7 +87,17 @@ class MainActivity : AppCompatActivity() {
                 if (webView.canGoBack()) {
                     webView.goBack()
                 } else {
-                    finish()
+                    val now = System.currentTimeMillis()
+                    if (now - lastBackPressedMs < 2000L) {
+                        finish()
+                    } else {
+                        lastBackPressedMs = now
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Geser atau tekan kembali sekali lagi untuk keluar",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
         })

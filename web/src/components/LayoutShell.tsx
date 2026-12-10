@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import {
+  ArrowLeft,
   BarChart3,
   Boxes,
   Clock,
@@ -43,10 +44,14 @@ const NAV_ITEMS: NavItem[] = [
 export function LayoutShell({
   screen,
   onNavigate,
+  canGoBack = false,
+  onGoBack,
   children,
 }: {
   screen: AppScreen;
   onNavigate: (s: AppScreen) => void;
+  canGoBack?: boolean;
+  onGoBack?: () => void;
   children: React.ReactNode;
 }) {
   const {
@@ -172,7 +177,17 @@ export function LayoutShell({
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top Bar (PC & Mobile) */}
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 py-2.5 lg:px-5">
-          <div className="flex items-center gap-2.5 lg:hidden">
+          <div className="flex items-center gap-2 lg:hidden">
+            {canGoBack && onGoBack && (
+              <button
+                type="button"
+                onClick={onGoBack}
+                aria-label="Kembali"
+                className="rounded-md border border-border bg-bg p-1.5 text-text hover:border-accent"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+            )}
             <img
               src={brand.logoUrl}
               alt={brand.appName}
