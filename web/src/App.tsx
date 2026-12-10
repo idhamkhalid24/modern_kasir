@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { ForceUpdateBanner } from "./components/ForceUpdateBanner";
 import { LayoutShell } from "./components/LayoutShell";
@@ -19,11 +19,18 @@ import { canAccessScreen, getDefaultScreenForRole } from "./utils/roles";
 function AppContent() {
   const { currentUser } = usePos();
   const [screenHistory, setScreenHistory] = useState<AppScreen[]>(["pos"]);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuOpenRef = useRef(false);
   const screen = screenHistory[screenHistory.length - 1] || "pos";
+
+  useEffect(() => {
+    mobileMenuOpenRef.current = mobileMenuOpen;
+  }, [mobileMenuOpen]);
 
   useEffect(() => {
     if (!currentUser) {
       setScreenHistory(["pos"]);
+      setMobileMenuOpen(false);
       return;
     }
     if (!canAccessScreen(currentUser.role, screen)) {
@@ -35,27 +42,48 @@ function AppContent() {
     }
   }, [currentUser, screen]);
 
-  const navigateTo = useCallback(
-    (nextScreen: AppScreen) => {
-      setScreenHistory((prev) => {
-        if (prev[prev.length - 1] === nextScreen) return prev;
-        if (typeof window !== "undefined") {
-          window.history.pushState({ screen: nextScreen }, "");
-        }
-        return pushScreenHistory(prev, nextScreen);
-      });
-    },
-    [],
-  );
+  const handleMobileMenuChange = useCallback((open: boolean) => {
+    if (open) {
+      if (!mobileMenuOpenRef.current && typeof window !== "undefined") {
+        window.history.pushState({ overlay: "drawer" }, "");
+      }
+      setMobileMenuOpen(true);
+    } else {
+      if (
+        mobileMenuOpenRef.current &&
+        typeof window !== "undefined" &&
+        window.history.state?.overlay === "drawer"
+      ) {
+        window.history.back();
+        return;
+      }
+      setMobileMenuOpen(false);
+    }
+  }, []);
+
+  const navigateTo = useCallback((nextScreen: AppScreen) => {
+    setMobileMenuOpen(false);
+    setScreenHistory((prev) => {
+      if (prev[prev.length - 1] === nextScreen) return prev;
+      if (typeof window !== "undefined") {
+        window.history.pushState({ screen: nextScreen }, "");
+      }
+      return pushScreenHistory(prev, nextScreen);
+    });
+  }, []);
 
   const popBackLocally = useCallback(() => {
     setScreenHistory((prev) => popScreenHistory(prev).nextStack);
   }, []);
 
-  // Sinkronkan tombol Back / Gesture sistem Android dengan riwayat halaman SPA
+  // Sinkronkan tombol Back / Gesture sistem Android dengan drawer & riwayat halaman SPA
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onPopState = () => {
+      if (mobileMenuOpenRef.current) {
+        setMobileMenuOpen(false);
+        return;
+      }
       popBackLocally();
     };
     window.addEventListener("popstate", onPopState);
@@ -65,16 +93,20 @@ function AppContent() {
   const canGoBack = Boolean(currentUser && screenHistory.length > 1);
 
   const handleGoBack = useCallback(() => {
+    if (mobileMenuOpenRef.current) {
+      handleMobileMenuChange(false);
+      return;
+    }
     if (!canGoBack) return;
     if (typeof window !== "undefined" && window.history.length > 1) {
       window.history.back();
     } else {
       popBackLocally();
     }
-  }, [canGoBack, popBackLocally]);
+  }, [canGoBack, popBackLocally, handleMobileMenuChange]);
 
   const { pullPx, swipeReady, touchHandlers } = useSwipeBack({
-    enabled: canGoBack,
+    enabled: canGoBack || mobileMenuOpen,
     onSwipeBack: handleGoBack,
   });
 
@@ -103,6 +135,8 @@ function AppContent() {
           onNavigate={navigateTo}
           canGoBack={canGoBack}
           onGoBack={handleGoBack}
+          mobileMenuOpen={mobileMenuOpen}
+          onMobileMenuChange={handleMobileMenuChange}
         >
           {activeScreen === "pos" && <PosPage />}
           {activeScreen === "transactions" && <TransactionsPage />}
@@ -126,7 +160,15 @@ function AppContent() {
           }}
         >
           <ArrowLeft className="h-4 w-4" />
-          <span>{swipeReady ? "Lepas untuk kembali" : "Geser kembali"}</span>
+          <span>
+            {mobileMenuOpen
+              ? swipeReady
+                ? "Lepas untuk tutup menu"
+                : "Geser tutup menu"
+              : swipeReady
+                ? "Lepas untuk kembali"
+                : "Geser kembali"}
+          </span>
         </div>
       )}
     </div>

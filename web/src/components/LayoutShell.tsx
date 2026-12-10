@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   ArrowLeft,
   BarChart3,
@@ -46,12 +46,16 @@ export function LayoutShell({
   onNavigate,
   canGoBack = false,
   onGoBack,
+  mobileMenuOpen: controlledMenuOpen,
+  onMobileMenuChange,
   children,
 }: {
   screen: AppScreen;
   onNavigate: (s: AppScreen) => void;
   canGoBack?: boolean;
   onGoBack?: () => void;
+  mobileMenuOpen?: boolean;
+  onMobileMenuChange?: (open: boolean) => void;
   children: React.ReactNode;
 }) {
   const {
@@ -73,7 +77,24 @@ export function LayoutShell({
     dismissToast,
   } = usePos();
 
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [internalMenuOpen, setInternalMenuOpen] = useState(false);
+  const mobileMenuOpen = controlledMenuOpen ?? internalMenuOpen;
+  const setMobileMenuOpen = (open: boolean) => {
+    if (onMobileMenuChange) {
+      onMobileMenuChange(open);
+    } else {
+      setInternalMenuOpen(open);
+    }
+  };
+
+  // Gesture geser kanan untuk menutup drawer menu dari sebelah kanan layar
+  const drawerTouchRef = useRef<{ x: number; y: number; active: boolean }>({
+    x: 0,
+    y: 0,
+    active: false,
+  });
+  const [drawerDragX, setDrawerDragX] = useState(0);
+
   const visibleNavItems = NAV_ITEMS.filter((item) =>
     canAccessScreen(currentUser?.role, item.id),
   );
@@ -307,8 +328,51 @@ export function LayoutShell({
 
       {/* Mobile Full Menu Drawer */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/40 lg:hidden">
-          <div className="flex h-full w-72 flex-col bg-surface p-4 shadow-pop">
+        <div
+          onClick={() => setMobileMenuOpen(false)}
+          className="fixed inset-0 z-50 flex justify-end bg-black/40 lg:hidden"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onTouchStart={(e) => {
+              if (e.touches.length !== 1) return;
+              drawerTouchRef.current = {
+                x: e.touches[0].clientX,
+                y: e.touches[0].clientY,
+                active: true,
+              };
+              setDrawerDragX(0);
+            }}
+            onTouchMove={(e) => {
+              if (!drawerTouchRef.current.active || e.touches.length !== 1) return;
+              const dx = e.touches[0].clientX - drawerTouchRef.current.x;
+              const dy = Math.abs(e.touches[0].clientY - drawerTouchRef.current.y);
+              if (dy > 48 && dx < 24) {
+                drawerTouchRef.current.active = false;
+                setDrawerDragX(0);
+                return;
+              }
+              if (dx > 0) {
+                setDrawerDragX(Math.min(280, dx));
+              }
+            }}
+            onTouchEnd={() => {
+              if (drawerDragX >= 55) {
+                setMobileMenuOpen(false);
+              }
+              drawerTouchRef.current.active = false;
+              setDrawerDragX(0);
+            }}
+            onTouchCancel={() => {
+              drawerTouchRef.current.active = false;
+              setDrawerDragX(0);
+            }}
+            style={{
+              transform: drawerDragX > 0 ? `translateX(${drawerDragX}px)` : undefined,
+              transition: drawerDragX === 0 ? "transform 160ms ease-out" : "none",
+            }}
+            className="flex h-full w-72 flex-col bg-surface p-4 shadow-pop"
+          >
             <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
               <div>
                 <div className="font-bold text-text">{currentUser?.fullName || "Kasir"}</div>
