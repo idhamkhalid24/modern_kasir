@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.ViewGroup
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -12,17 +13,20 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
-    private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var updateManager: UpdateManager
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
 
@@ -48,24 +52,33 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, true)
 
         PermissionHelper.requestMissingPermissions(this)
 
-        swipeRefresh = SwipeRefreshLayout(this)
-        webView = WebView(this)
-        swipeRefresh.addView(webView)
-        setContentView(swipeRefresh)
+        rootContainer = FrameLayout(this)
+        webView = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        rootContainer.addView(webView)
+        setContentView(rootContainer)
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
 
         activeWebViewRef = WeakReference(webView)
         updateManager = UpdateManager(this, webView)
 
         configureWebView()
         loadAppUrl()
-
-        swipeRefresh.setOnRefreshListener {
-            updateManager.checkGitHubUpdates(showUpToDateToast = false)
-            webView.reload()
-        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -106,7 +119,6 @@ class MainActivity : AppCompatActivity() {
                 val ghHost = Uri.parse(BuildConfig.GITHUB_APP_URL).host
                 val reqHost = request.url.host
 
-                // Buka link Midtrans / eksternal / APK GitHub secara tepat
                 if (url.endsWith(".apk")) {
                     updateManager.downloadAndInstallApk(url)
                     return true
@@ -120,19 +132,13 @@ class MainActivity : AppCompatActivity() {
                 return false
             }
 
-            override fun onPageFinished(view: WebView?, url: String?) {
-                swipeRefresh.isRefreshing = false
-                super.onPageFinished(view, url)
-            }
-
             override fun onReceivedError(
                 view: WebView?,
                 request: WebResourceRequest?,
                 error: WebResourceError?
             ) {
-                swipeRefresh.isRefreshing = false
                 if (request?.isForMainFrame == true) {
-                    loadFallbackScreen(error?.description?.toString() ?: "Tidak ada koneksi")
+                    loadFallbackScreen(error?.description?.toString() ?: "Tidak ada koneksi internet")
                 }
             }
         }
@@ -171,17 +177,7 @@ class MainActivity : AppCompatActivity() {
     private fun loadAppUrl() {
         val url = BuildConfig.GITHUB_APP_URL
         if (url.contains("YOUR_GITHUB_USER")) {
-            // Jika aset lokal di-bundle ke android_asset/www/index.html, pakai sebagai fallback
-            val hasBundledAssets = try {
-                assets.list("www")?.contains("index.html") == true
-            } catch (_: Exception) {
-                false
-            }
-            if (hasBundledAssets) {
-                webView.loadUrl("file:///android_asset/www/index.html")
-            } else {
-                loadFallbackScreen("URL GitHub Pages belum diisi di android/gradle.properties (GITHUB_APP_URL).")
-            }
+            loadFallbackScreen("URL GitHub Pages belum diisi di android/gradle.properties (GITHUB_APP_URL).")
             return
         }
         webView.loadUrl(url)
@@ -200,7 +196,7 @@ class MainActivity : AppCompatActivity() {
             </style></head>
             <body>
               <div class="card">
-                <h2>KasirKU Offline / Belum Terkonfigurasi</h2>
+                <h2>KasirKU Offline / Gagal Memuat</h2>
                 <p style="font-size:14px;color:#475569;">$reason</p>
                 <button onclick="location.href='${BuildConfig.GITHUB_APP_URL}'">Muat Ulang dari GitHub</button>
               </div>
