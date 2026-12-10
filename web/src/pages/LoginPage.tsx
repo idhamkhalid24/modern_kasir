@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Cloud, KeyRound, Lock, Store, UserCheck } from "lucide-react";
+import { Cloud, KeyRound, Lock, ShieldCheck, Store, UserCheck, Users } from "lucide-react";
 import { usePos } from "../context/PosContext";
 
 export function LoginPage() {
@@ -17,12 +17,13 @@ export function LoginPage() {
     activeOutlet,
   } = usePos();
 
-  const [tab, setTab] = useState<"pin" | "cloud" | "setup">(
+  const [tab, setTab] = useState<"cloud" | "pin" | "setup">(
     cloudSessionActive ? "pin" : supabaseConnected ? "cloud" : "pin",
   );
   useEffect(() => {
     if (cloudSessionActive) setTab("pin");
   }, [cloudSessionActive]);
+
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState("");
 
@@ -80,6 +81,13 @@ export function LoginPage() {
         <div className="mb-5 grid grid-cols-3 gap-1 rounded-md bg-bg p-1 text-xs font-semibold">
           <button
             type="button"
+            onClick={() => setTab("cloud")}
+            className={`rounded-sm py-2 ${tab === "cloud" ? "bg-surface text-accent shadow-sm" : "text-text-muted"}`}
+          >
+            Login Akun
+          </button>
+          <button
+            type="button"
             onClick={() => setTab("pin")}
             className={`rounded-sm py-2 ${tab === "pin" ? "bg-surface text-accent shadow-sm" : "text-text-muted"}`}
           >
@@ -87,24 +95,140 @@ export function LoginPage() {
           </button>
           <button
             type="button"
-            onClick={() => setTab("cloud")}
-            className={`rounded-sm py-2 ${tab === "cloud" ? "bg-surface text-accent shadow-sm" : "text-text-muted"}`}
-          >
-            Cloud Supabase
-          </button>
-          <button
-            type="button"
             onClick={() => setTab("setup")}
             className={`rounded-sm py-2 ${tab === "setup" ? "bg-surface text-accent shadow-sm" : "text-text-muted"}`}
           >
-            Isi Backend
+            Server
           </button>
         </div>
+
+        {tab === "cloud" && (
+          <form onSubmit={handleCloudSubmit} className="space-y-3">
+            {!supabaseConnected && (
+              <div className="rounded-md border border-amber-300 bg-amber-50 p-2.5 text-xs text-warning">
+                Supabase belum terisi. Silakan isi URL & Anon Key di tab <b>Server</b>.
+              </div>
+            )}
+
+            <div className="rounded-md border border-border bg-bg p-3 text-xs text-text-muted">
+              {isRegister ? (
+                <div className="flex items-start gap-2">
+                  <Store className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                  <span>
+                    <b>Daftar Toko Baru (Khusus Owner)</b>. Setelah masuk, Anda bisa membuatkan akun
+                    login untuk masing-masing karyawan di menu <b>Karyawan</b>.
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2">
+                  <Users className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                  <span>
+                    <b>Login Owner &amp; Karyawan:</b> Masukkan <b>Email &amp; Password</b> Anda.
+                    Menu akan otomatis menyesuaikan peran (<b>Owner / Kasir / Gudang</b>).
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {isRegister && (
+              <>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-text-muted">
+                    Nama Lengkap Owner
+                  </label>
+                  <input
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Contoh: Idham Pratama"
+                    className="w-full rounded-md border border-border-input px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-text-muted">
+                    Nama Toko / Minimarket
+                  </label>
+                  <input
+                    required
+                    value={outletName}
+                    onChange={(e) => setOutletName(e.target.value)}
+                    placeholder="Contoh: Toko Berkah Jaya"
+                    className="w-full rounded-md border border-border-input px-3 py-2 text-sm"
+                  />
+                </div>
+              </>
+            )}
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-text-muted">Email</label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="email@tokoanda.com"
+                className="w-full rounded-md border border-border-input px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-text-muted">Password</label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Minimal 6 karakter"
+                className="w-full rounded-md border border-border-input px-3 py-2 text-sm"
+              />
+            </div>
+
+            {authMsg && <p className="text-xs font-medium text-danger">{authMsg}</p>}
+
+            <button
+              type="submit"
+              disabled={loading || !supabaseConnected}
+              className="flex w-full items-center justify-center gap-2 rounded-md bg-accent py-2.5 text-sm font-semibold text-on-accent disabled:opacity-50"
+            >
+              <Cloud className="h-4 w-4" />
+              <span>
+                {loading
+                  ? "Memproses..."
+                  : isRegister
+                    ? "Daftar Toko Baru (Owner)"
+                    : "Masuk (Owner / Staf)"}
+              </span>
+            </button>
+
+            <div className="space-y-1.5 border-t border-border pt-3 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsRegister(!isRegister);
+                  setAuthMsg("");
+                }}
+                className="text-xs font-semibold text-accent hover:underline"
+              >
+                {isRegister
+                  ? "Sudah punya akun Owner / Staf? Login di sini"
+                  : "Owner baru? Daftar Toko Pertama di sini"}
+              </button>
+              {!isRegister && (
+                <p className="text-[11px] text-text-muted">
+                  Untuk <b>Karyawan</b>: jangan daftar toko baru — minta Owner membuatkan Email
+                  &amp; Password Anda dari menu <b>Karyawan</b>.
+                </p>
+              )}
+            </div>
+          </form>
+        )}
 
         {tab === "pin" && (
           <div className="space-y-4">
             {cloudSessionActive && (
               <div className="rounded-md border border-emerald-200 bg-emerald-50 p-2.5 text-center text-xs font-medium text-success">
+                <ShieldCheck className="mr-1 inline h-4 w-4" />
                 Cloud aktif ({activeOutlet.name}). Masukkan PIN Staf untuk buka kasir.
               </div>
             )}
@@ -150,7 +274,7 @@ export function LoginPage() {
             {!cloudSessionActive && (
               <div className="border-t border-border pt-3">
                 <div className="mb-2 text-center text-xs text-text-muted">
-                  Atau langsung uji coba cepat ({employees.length} staf demo tersedia):
+                  Atau uji coba offline ({employees.length} staf demo tersedia):
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -175,98 +299,11 @@ export function LoginPage() {
           </div>
         )}
 
-        {tab === "cloud" && (
-          <form onSubmit={handleCloudSubmit} className="space-y-3">
-            {!supabaseConnected && (
-              <div className="rounded-md border border-amber-300 bg-amber-50 p-2.5 text-xs text-warning">
-                Supabase belum terisi. Silakan isi URL & Anon Key di tab <b>Isi Backend</b> atau
-                file <code>.env.local</code>.
-              </div>
-            )}
-
-            {isRegister && (
-              <>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-text-muted">
-                    Nama Lengkap Owner
-                  </label>
-                  <input
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Contoh: Idham Pratama"
-                    className="w-full rounded-md border border-border-input px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-text-muted">
-                    Nama Toko / Minimarket
-                  </label>
-                  <input
-                    required
-                    value={outletName}
-                    onChange={(e) => setOutletName(e.target.value)}
-                    placeholder="Contoh: Toko Berkah Jaya"
-                    className="w-full rounded-md border border-border-input px-3 py-2 text-sm"
-                  />
-                </div>
-              </>
-            )}
-
-            <div>
-              <label className="mb-1 block text-xs font-medium text-text-muted">Email</label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="owner@tokoanda.com"
-                className="w-full rounded-md border border-border-input px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-medium text-text-muted">Password</label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Minimal 6 karakter"
-                className="w-full rounded-md border border-border-input px-3 py-2 text-sm"
-              />
-            </div>
-
-            {authMsg && <p className="text-xs text-danger">{authMsg}</p>}
-
-            <button
-              type="submit"
-              disabled={loading || !supabaseConnected}
-              className="flex w-full items-center justify-center gap-2 rounded-md bg-accent py-2.5 text-sm font-semibold text-on-accent disabled:opacity-50"
-            >
-              <Cloud className="h-4 w-4" />
-              <span>{loading ? "Memproses..." : isRegister ? "Daftar Toko Baru" : "Masuk Cloud"}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setIsRegister(!isRegister);
-                setAuthMsg("");
-              }}
-              className="w-full text-center text-xs font-medium text-accent hover:underline"
-            >
-              {isRegister ? "Sudah punya akun? Login di sini" : "Belum punya akun? Daftar Toko Baru"}
-            </button>
-          </form>
-        )}
-
         {tab === "setup" && (
           <div className="space-y-3">
             <div className="flex items-center gap-2 text-xs text-text-muted">
               <KeyRound className="h-4 w-4 text-accent" />
-              <span>Tempel Project URL & Anon Key Supabase Anda di sini:</span>
+              <span>Konfigurasi Server Supabase (sudah terisi default):</span>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-text-muted">
@@ -299,7 +336,7 @@ export function LoginPage() {
               }}
               className="w-full rounded-md bg-accent py-2.5 text-sm font-semibold text-on-accent"
             >
-              Simpan & Hubungkan Supabase
+              Simpan &amp; Kembali ke Login
             </button>
           </div>
         )}

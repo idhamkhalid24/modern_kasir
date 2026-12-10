@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { Camera, KeyRound, MapPin, Plus, Shield, UserCheck } from "lucide-react";
+import { Camera, CheckCircle2, KeyRound, MapPin, Plus, Shield, UserCheck } from "lucide-react";
 import { usePos } from "../context/PosContext";
 import { getDeviceGpsCoordinates } from "../services/androidBridge";
 import type { UserRole } from "../types/pos";
@@ -17,6 +17,9 @@ export function EmployeesPage() {
   } = usePos();
 
   const canManageStaff = isAdminRole(currentUser?.role);
+  const [activeTab, setActiveTab] = useState<"staff" | "attendance">(
+    canManageStaff ? "staff" : "attendance",
+  );
 
   const [fullName, setFullName] = useState("");
   const [staffEmail, setStaffEmail] = useState("");
@@ -26,6 +29,12 @@ export function EmployeesPage() {
   const [pinCode, setPinCode] = useState("3333");
   const [creatingStaff, setCreatingStaff] = useState(false);
   const [staffError, setStaffError] = useState("");
+  const [createdInfo, setCreatedInfo] = useState<{
+    name: string;
+    email: string;
+    password: string;
+    role: string;
+  } | null>(null);
 
   const [photoPreview, setPhotoPreview] = useState<string>("");
   const [gpsLabel, setGpsLabel] = useState("Belum diambil");
@@ -96,14 +105,16 @@ export function EmployeesPage() {
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     setStaffError("");
+    setCreatedInfo(null);
     if (!fullName.trim() || !staffEmail.trim() || staffPassword.length < 6) {
       setStaffError("Nama, Email, dan Password awal minimal 6 karakter wajib diisi.");
       return;
     }
     setCreatingStaff(true);
+    const cleanEmail = staffEmail.trim().toLowerCase();
     const res = await createStaffAccount({
       fullName: fullName.trim(),
-      email: staffEmail.trim().toLowerCase(),
+      email: cleanEmail,
       password: staffPassword,
       phone: staffPhone.trim(),
       role,
@@ -114,30 +125,234 @@ export function EmployeesPage() {
       setStaffError(res.error || "Gagal membuat akun staf");
       return;
     }
+    setCreatedInfo({
+      name: fullName.trim(),
+      email: cleanEmail,
+      password: staffPassword,
+      role: ROLE_LABELS[role],
+    });
     setFullName("");
     setStaffEmail("");
     setStaffPassword("");
     setStaffPhone("");
   };
 
+  const tabToRender = canManageStaff ? activeTab : "attendance";
+
   return (
-    <div className="space-y-5 p-4 lg:p-6">
-      <div>
-        <h1 className="text-lg font-bold text-text">
-          {canManageStaff
-            ? "Karyawan, Akun Multi-HP & Absensi Foto + GPS"
-            : "Absensi Karyawan Foto + GPS"}
-        </h1>
-        <p className="text-xs text-text-muted">
-          {canManageStaff
-            ? "Buat akun login untuk HP masing-masing karyawan sesuai perannya dalam 1 database toko."
-            : "Catat kehadiran masuk dan pulang Anda dengan foto kamera dan titik GPS."}
-        </p>
+    <div className="space-y-4 p-4 lg:p-6">
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+        <div>
+          <h1 className="text-lg font-bold text-text">
+            {canManageStaff ? "Kelola Karyawan & Absensi" : "Absensi Karyawan"}
+          </h1>
+          <p className="text-xs text-text-muted">
+            {canManageStaff
+              ? "Tambahkan akun login HP karyawan sesuai jabatan (Kasir / Gudang / Manager) dalam 1 database."
+              : "Catat kehadiran masuk & pulang dengan kamera dan koordinat GPS."}
+          </p>
+        </div>
+
+        {canManageStaff && (
+          <div className="inline-flex rounded-md border border-border bg-surface p-1 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setActiveTab("staff")}
+              className={`rounded-sm px-3 py-1.5 ${
+                tabToRender === "staff" ? "bg-accent text-on-accent" : "text-text-muted"
+              }`}
+            >
+              1. Tambah &amp; Daftar Staf ({employees.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("attendance")}
+              className={`rounded-sm px-3 py-1.5 ${
+                tabToRender === "attendance" ? "bg-accent text-on-accent" : "text-text-muted"
+              }`}
+            >
+              2. Absensi Foto + GPS
+            </button>
+          </div>
+        )}
       </div>
 
-      <div className={`grid grid-cols-1 gap-4 ${canManageStaff ? "lg:grid-cols-2" : "max-w-xl"}`}>
-        {/* Absensi Card */}
-        <div className="space-y-3 rounded-lg border border-border bg-surface p-5 shadow-card">
+      {/* Tab 1: Tambah & Daftar Staf (Khusus Owner / Manager - langsung tampil paling atas!) */}
+      {canManageStaff && tabToRender === "staff" && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="space-y-4 rounded-lg border border-border bg-surface p-5 shadow-card">
+            <div className="flex items-center gap-2 font-bold text-text">
+              <Shield className="h-5 w-5 text-accent" />
+              <span>Tambah Karyawan Baru</span>
+            </div>
+
+            <div className="rounded-md bg-bg p-3 text-xs text-text-muted">
+              Isi form di bawah ini untuk membuatkan akun login HP karyawan. Setelah disimpan,
+              karyawan tinggal login memakai <b>Email &amp; Password</b> tersebut di HP-nya.
+            </div>
+
+            <form onSubmit={handleCreateStaff} className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-text-muted">
+                  Nama Lengkap Karyawan
+                </label>
+                <input
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Contoh: Budi Kasir 1"
+                  className="w-full rounded-md border border-border-input px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-text-muted">
+                  Jabatan / Role Akses Menu
+                </label>
+                <select
+                  value={role}
+                  onChange={(e) => setRole(e.target.value as UserRole)}
+                  className="w-full rounded-md border border-border-input px-3 py-2 text-sm font-medium"
+                >
+                  <option value="cashier">Kasir (Hanya Kasir, Riwayat, Shift, Pelanggan)</option>
+                  <option value="warehouse">Gudang (Hanya Produk, Stok Opname, Supplier)</option>
+                  <option value="manager">Manager (Semua Fitur Toko)</option>
+                  <option value="owner">Owner (Akses Penuh)</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-text-muted">
+                    Email Login Karyawan
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={staffEmail}
+                    onChange={(e) => setStaffEmail(e.target.value)}
+                    placeholder="kasir1@tokoku.com"
+                    className="w-full rounded-md border border-border-input px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-text-muted">
+                    Password Awal (Min 6)
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={staffPassword}
+                    onChange={(e) => setStaffPassword(e.target.value)}
+                    placeholder="Minimal 6 karakter"
+                    className="w-full rounded-md border border-border-input px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-text-muted">
+                    No WhatsApp (Opsional)
+                  </label>
+                  <input
+                    value={staffPhone}
+                    onChange={(e) => setStaffPhone(e.target.value)}
+                    placeholder="0812..."
+                    className="w-full rounded-md border border-border px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-text-muted">
+                    PIN Kasir (4-6 digit)
+                  </label>
+                  <input
+                    value={pinCode}
+                    onChange={(e) => setPinCode(e.target.value)}
+                    placeholder="3333"
+                    className="w-full rounded-md border border-border px-3 py-2 font-mono text-sm"
+                  />
+                </div>
+              </div>
+
+              {staffError && <p className="text-xs font-medium text-danger">{staffError}</p>}
+
+              <button
+                type="submit"
+                disabled={creatingStaff}
+                className="flex w-full items-center justify-center gap-2 rounded-md bg-accent py-2.5 text-sm font-bold text-on-accent disabled:opacity-50"
+              >
+                <Plus className="h-4 w-4" />
+                <span>{creatingStaff ? "Sedang Membuat Akun..." : "Simpan & Buat Akun Karyawan"}</span>
+              </button>
+            </form>
+
+            {createdInfo && (
+              <div className="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-xs text-success">
+                <div className="mb-1 flex items-center gap-1.5 font-bold">
+                  <CheckCircle2 className="h-4 w-4" />
+                  <span>Akun {createdInfo.name} ({createdInfo.role}) siap digunakan!</span>
+                </div>
+                <p>Berikan detail login ini ke HP karyawan tersebut:</p>
+                <div className="mt-1 font-mono text-text">
+                  Email: <b>{createdInfo.email}</b> | Password: <b>{createdInfo.password}</b>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-3 rounded-lg border border-border bg-surface p-5 shadow-card">
+            <div className="font-bold text-text">Daftar Staf Aktif ({employees.length})</div>
+            <div className="divide-y divide-border rounded-md border border-border">
+              {employees.map((e) => (
+                <div
+                  key={e.id}
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate font-semibold text-text">{e.fullName}</span>
+                      {!e.isActive && (
+                        <span className="rounded-pill bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-danger">
+                          Nonaktif
+                        </span>
+                      )}
+                    </div>
+                    <div className="truncate text-xs text-text-muted">
+                      <span className="font-semibold text-accent">{ROLE_LABELS[e.role]}</span>
+                      {e.email ? ` | ${e.email}` : ""}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-pill bg-bg px-2.5 py-1 font-mono text-xs font-bold text-text">
+                      <KeyRound className="h-3 w-3 text-text-muted" />
+                      {e.pinCode}
+                    </span>
+                    {e.id !== currentUser?.id && (
+                      <button
+                        type="button"
+                        onClick={() => saveEmployee({ ...e, isActive: !e.isActive })}
+                        className={`rounded-md border px-2 py-1 text-[11px] font-semibold ${
+                          e.isActive
+                            ? "border-red-200 text-danger hover:bg-red-50"
+                            : "border-emerald-200 text-success hover:bg-emerald-50"
+                        }`}
+                      >
+                        {e.isActive ? "Nonaktifkan" : "Aktifkan"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 2: Absensi Kamera & GPS */}
+      {tabToRender === "attendance" && (
+        <div className="max-w-xl space-y-3 rounded-lg border border-border bg-surface p-5 shadow-card">
           <div className="flex items-center gap-2 font-bold text-text">
             <UserCheck className="h-5 w-5 text-accent" />
             <span>Absensi ({currentUser?.fullName})</span>
@@ -239,128 +454,7 @@ export function EmployeesPage() {
             </div>
           )}
         </div>
-
-        {/* Staff Account Creation & Roles (Owner / Manager only) */}
-        {canManageStaff && (
-          <div className="space-y-4 rounded-lg border border-border bg-surface p-5 shadow-card">
-            <div className="flex items-center gap-2 font-bold text-text">
-              <Shield className="h-5 w-5 text-accent" />
-              <span>Buat Akun Staf (Login di HP Masing-Masing)</span>
-            </div>
-
-            <form onSubmit={handleCreateStaff} className="space-y-2.5">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <input
-                  required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Nama Lengkap Staf"
-                  className="rounded-md border border-border-input px-3 py-2 text-sm"
-                />
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as UserRole)}
-                  className="rounded-md border border-border-input px-2.5 py-2 text-sm"
-                >
-                  <option value="cashier">Kasir (Kasir, Riwayat, Shift, CRM)</option>
-                  <option value="warehouse">Gudang (Produk, Stok Opname, Supplier)</option>
-                  <option value="manager">Manager (Semua Fitur Toko)</option>
-                  <option value="owner">Owner (Akses Penuh)</option>
-                </select>
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <input
-                  type="email"
-                  required
-                  value={staffEmail}
-                  onChange={(e) => setStaffEmail(e.target.value)}
-                  placeholder="Email Login HP Staf"
-                  className="rounded-md border border-border-input px-3 py-2 text-sm"
-                />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={staffPassword}
-                  onChange={(e) => setStaffPassword(e.target.value)}
-                  placeholder="Password Awal (min 6)"
-                  className="rounded-md border border-border-input px-3 py-2 text-sm"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  value={staffPhone}
-                  onChange={(e) => setStaffPhone(e.target.value)}
-                  placeholder="No WhatsApp / HP"
-                  className="rounded-md border border-border px-3 py-2 text-xs"
-                />
-                <div className="flex gap-1.5">
-                  <input
-                    value={pinCode}
-                    onChange={(e) => setPinCode(e.target.value)}
-                    placeholder="PIN"
-                    className="w-20 rounded-md border border-border px-2.5 py-2 font-mono text-xs"
-                  />
-                  <button
-                    type="submit"
-                    disabled={creatingStaff}
-                    className="flex flex-1 items-center justify-center gap-1 rounded-md bg-accent px-3 py-2 text-xs font-bold text-on-accent disabled:opacity-50"
-                  >
-                    <Plus className="h-4 w-4" />
-                    <span>{creatingStaff ? "Membuat..." : "Buat Akun"}</span>
-                  </button>
-                </div>
-              </div>
-              {staffError && <p className="text-xs text-danger">{staffError}</p>}
-              <p className="text-[11px] text-text-muted">
-                Setelah akun dibuat, staf tinggal buka KasirKU di HP mereka sendiri dan login pakai
-                <b> Email + Password</b> di atas untuk mengakses 1 database toko yang sama sesuai
-                hak akses perannya.
-              </p>
-            </form>
-
-            <div className="divide-y divide-border rounded-md border border-border">
-              {employees.map((e) => (
-                <div key={e.id} className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate font-semibold text-text">{e.fullName}</span>
-                      {!e.isActive && (
-                        <span className="rounded-pill bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-danger">
-                          Nonaktif
-                        </span>
-                      )}
-                    </div>
-                    <div className="truncate text-xs text-text-muted">
-                      <span className="font-semibold text-accent">{ROLE_LABELS[e.role]}</span>
-                      {e.email ? ` | ${e.email}` : ""}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="inline-flex items-center gap-1 rounded-pill bg-bg px-2.5 py-1 font-mono text-xs font-bold text-text">
-                      <KeyRound className="h-3 w-3 text-text-muted" />
-                      {e.pinCode}
-                    </span>
-                    {e.id !== currentUser?.id && (
-                      <button
-                        type="button"
-                        onClick={() => saveEmployee({ ...e, isActive: !e.isActive })}
-                        className={`rounded-md border px-2 py-1 text-[11px] font-semibold ${
-                          e.isActive
-                            ? "border-red-200 text-danger hover:bg-red-50"
-                            : "border-emerald-200 text-success hover:bg-emerald-50"
-                        }`}
-                      >
-                        {e.isActive ? "Nonaktifkan" : "Aktifkan"}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
 }

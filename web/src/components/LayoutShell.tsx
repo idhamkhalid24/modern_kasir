@@ -179,7 +179,12 @@ export function LayoutShell({
               className="h-8 w-8 rounded-md border border-border object-contain"
             />
             <div>
-              <div className="text-sm font-bold leading-tight text-text">{brand.appName}</div>
+              <div className="flex items-center gap-1.5 text-sm font-bold leading-tight text-text">
+                <span>{brand.appName}</span>
+                <span className="rounded-pill bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-accent">
+                  {ROLE_LABELS[currentUser?.role || "cashier"]}
+                </span>
+              </div>
               <div className="text-[11px] text-text-muted">{activeOutlet.name}</div>
             </div>
           </div>
