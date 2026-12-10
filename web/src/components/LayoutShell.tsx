@@ -244,6 +244,19 @@ export function LayoutShell({
           </div>
         </header>
 
+        {isDemoMode && (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-warning lg:hidden">
+            <span>Sedang di Mode Demo ({ROLE_LABELS[currentUser?.role || "cashier"]})</span>
+            <button
+              type="button"
+              onClick={logout}
+              className="shrink-0 rounded-md bg-accent px-2.5 py-1 text-[11px] font-bold text-on-accent"
+            >
+              Login Owner / Staf
+            </button>
+          </div>
+        )}
+
         {/* Active Page */}
         <main className="min-h-0 flex-1 overflow-y-auto pb-16 lg:pb-0">{children}</main>
       </div>
