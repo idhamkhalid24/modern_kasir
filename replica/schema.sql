@@ -687,6 +687,10 @@ begin
     return jsonb_build_object('ok', false, 'reason', 'not_found');
   end if;
 
+  if coalesce(auth.role(), '') <> 'service_role' and not is_outlet_member(v_req.outlet_id) then
+    raise exception 'Unauthorized void approval';
+  end if;
+
   if v_req.status <> 'pending' then
     return jsonb_build_object('ok', false, 'reason', 'already_decided', 'status', v_req.status);
   end if;
@@ -734,6 +738,16 @@ begin
   );
 end;
 $$;
+
+-- Batasi hak eksekusi RPC agar anon key publik tidak bisa memanggil fungsi internal/webhook
+revoke all on function finalize_midtrans_payment(text, text, jsonb) from public, anon, authenticated;
+grant execute on function finalize_midtrans_payment(text, text, jsonb) to service_role;
+
+revoke all on function decide_void_request(uuid, text, text) from public, anon;
+grant execute on function decide_void_request(uuid, text, text) to authenticated, service_role;
+
+revoke all on function process_pos_checkout(uuid, uuid, uuid, text, uuid, text, text, uuid, bigint, bigint, bigint, bigint, text, text, text, jsonb, jsonb) from public, anon;
+grant execute on function process_pos_checkout(uuid, uuid, uuid, text, uuid, text, text, uuid, bigint, bigint, bigint, bigint, text, text, text, jsonb, jsonb) to authenticated, service_role;
 
 -- Aktifkan Supabase Realtime pada tabel-tabel operasional penting
 alter publication supabase_realtime add table transactions;
