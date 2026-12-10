@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.TokoPOS" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/pos_accent</item>
+        <item name="colorPrimaryVariant">@color/pos_accent</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="android:statusBarColor">@color/pos_accent</item>
+    </style>
+</resources>

@@ -1,0 +1,8 @@
+{
+  "latestAndroidVersionCode": 1,
+  "minAndroidVersionCode": 1,
+  "latestAndroidVersionName": "1.0.0",
+  "forceUpdate": false,
+  "apkDownloadUrl": "https://github.com/idhamkhalid24/modern_kasir/releases/latest/download/app-release.apk",
+  "changelog": "Rilis awal KasirKU: Kasir Barcode, Multi-Satuan, Harga Grosir, Midtrans QRIS/Snap, Firebase FCM & Bot Telegram"
+}

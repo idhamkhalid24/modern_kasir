@@ -1,0 +1,167 @@
+import type { CartItem, Product, Promo } from "../types/pos";
+
+export function formatRupiah(amount: number): string {
+  const rounded = Math.round(amount || 0);
+  const sign = rounded < 0 ? "-" : "";
+  return `${sign}Rp ${Math.abs(rounded).toLocaleString("id-ID")}`;
+}
+
+export function formatQty(qty: number): string {
+  return Number.isInteger(qty) ? String(qty) : qty.toFixed(2).replace(/\.?0+$/, "");
+}
+
+export function generateInvoiceNo(prefix = "INV"): string {
+  const now = new Date();
+  const yy = String(now.getFullYear()).slice(-2);
+  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const dd = String(now.getDate()).padStart(2, "0");
+  const rand = Math.floor(1000 + Math.random() * 9000);
+  return `${prefix}-${yy}${mm}${dd}-${rand}`;
+}
+
+export function generateUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+export interface BarcodeLookupMatch {
+  product: Product;
+  unitId: string | "base";
+}
+
+export function findProductByBarcode(
+  products: Product[],
+  rawBarcode: string,
+): BarcodeLookupMatch | null {
+  const code = rawBarcode.trim();
+  if (!code) return null;
+
+  for (const product of products) {
+    if (!product.isActive) continue;
+    if (product.barcode === code || product.sku.toLowerCase() === code.toLowerCase()) {
+      return { product, unitId: "base" };
+    }
+    for (const unit of product.units) {
+      if (unit.barcode && unit.barcode === code) {
+        return { product, unitId: unit.id };
+      }
+    }
+  }
+  return null;
+}
+
+export function buildCartLine(
+  product: Product,
+  unitId: string | "base",
+  qty: number,
+  options?: { discountIdr?: number; customUnitPriceIdr?: number; existingLineId?: string },
+): CartItem {
+  const safeQty = Math.max(0.01, qty);
+  const selectedUnit =
+    unitId !== "base" ? product.units.find((u) => u.id === unitId) : undefined;
+
+  const conversionQty = selectedUnit ? selectedUnit.conversionQty : 1;
+  const unitName = selectedUnit ? selectedUnit.unitName : product.baseUnit;
+  const regularUnitPrice = selectedUnit ? selectedUnit.sellPriceIdr : product.sellPriceIdr;
+
+  let unitPriceIdr = regularUnitPrice;
+  let appliedTierLabel: string | undefined;
+  let isCustomPrice = false;
+
+  if (options?.customUnitPriceIdr !== undefined && options.customUnitPriceIdr >= 0) {
+    unitPriceIdr = Math.round(options.customUnitPriceIdr);
+    isCustomPrice = true;
+    appliedTierLabel = "Harga Nego";
+  } else if (!selectedUnit && product.wholesaleTiers.length > 0) {
+    const sortedTiers = [...product.wholesaleTiers].sort((a, b) => b.minQty - a.minQty);
+    const matchedTier = sortedTiers.find((t) => safeQty >= t.minQty);
+    if (matchedTier) {
+      unitPriceIdr = matchedTier.unitPriceIdr;
+      appliedTierLabel = matchedTier.label || `Grosir ${matchedTier.minQty}+`;
+    }
+  }
+
+  const discountIdr = Math.max(0, Math.round(options?.discountIdr || 0));
+  const grossSubtotal = Math.round(unitPriceIdr * safeQty);
+  const subtotalIdr = Math.max(0, grossSubtotal - discountIdr);
+  const savingsPerUnitIdr = Math.max(0, regularUnitPrice - unitPriceIdr);
+
+  return {
+    lineId: options?.existingLineId || `${product.id}::${selectedUnit ? selectedUnit.id : "base"}`,
+    productId: product.id,
+    sku: product.sku,
+    productName: product.name,
+    unitId: selectedUnit ? selectedUnit.id : "base",
+    unitName,
+    conversionQty,
+    qty: safeQty,
+    baseSellPriceIdr: regularUnitPrice,
+    unitPriceIdr,
+    costPriceIdr: Math.round(product.costPriceIdr * conversionQty),
+    discountIdr,
+    subtotalIdr,
+    appliedTierLabel,
+    savingsPerUnitIdr,
+    isCustomPrice,
+  };
+}
+
+export interface CartTotals {
+  subtotalIdr: number;
+  promoDiscountIdr: number;
+  manualDiscountIdr: number;
+  totalDiscountIdr: number;
+  taxIdr: number;
+  totalIdr: number;
+  totalSavingsIdr: number;
+  itemCount: number;
+}
+
+export function calculateCartTotals(
+  items: CartItem[],
+  taxRateBps: number,
+  manualDiscountIdr = 0,
+  promo?: Promo | null,
+): CartTotals {
+  const subtotalIdr = items.reduce((sum, item) => sum + item.subtotalIdr, 0);
+  const totalSavingsIdr = items.reduce(
+    (sum, item) => sum + Math.round(item.savingsPerUnitIdr * item.qty),
+    0,
+  );
+  const itemCount = items.reduce((sum, item) => sum + item.qty, 0);
+
+  let promoDiscountIdr = 0;
+  if (promo && promo.active && subtotalIdr >= promo.minPurchaseIdr) {
+    if (promo.discountType === "percent") {
+      promoDiscountIdr = Math.round((subtotalIdr * promo.discountValue) / 100);
+    } else {
+      promoDiscountIdr = promo.discountValue;
+    }
+  }
+
+  const totalDiscountIdr = Math.min(subtotalIdr, Math.max(0, manualDiscountIdr) + promoDiscountIdr);
+  const afterDiscount = Math.max(0, subtotalIdr - totalDiscountIdr);
+  const taxIdr = taxRateBps > 0 ? Math.round((afterDiscount * taxRateBps) / 10000) : 0;
+  const totalIdr = afterDiscount + taxIdr;
+
+  return {
+    subtotalIdr,
+    promoDiscountIdr,
+    manualDiscountIdr: Math.max(0, manualDiscountIdr),
+    totalDiscountIdr,
+    taxIdr,
+    totalIdr,
+    totalSavingsIdr,
+    itemCount,
+  };
+}
+
+export function calculateBaseStockDeduction(qty: number, conversionQty: number): number {
+  return Math.round(qty * conversionQty * 1000) / 1000;
+}

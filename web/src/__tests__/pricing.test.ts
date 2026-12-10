@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { DEMO_PRODUCTS, DEMO_PROMOS } from "../data/demoData";
+import {
+  buildCartLine,
+  calculateBaseStockDeduction,
+  calculateCartTotals,
+  findProductByBarcode,
+} from "../utils/pricing";
+
+describe("Retail POS Pricing, Multi-Unit & Barcode Engine", () => {
+  it("finds base product and multi-unit by barcode", () => {
+    const baseMatch = findProductByBarcode(DEMO_PRODUCTS, "8992775001015");
+    expect(baseMatch).not.toBeNull();
+    expect(baseMatch?.unitId).toBe("base");
+
+    const dusMatch = findProductByBarcode(DEMO_PRODUCTS, "8992775001024");
+    expect(dusMatch).not.toBeNull();
+    expect(dusMatch?.unitId).toBe("unit-1b");
+  });
+
+  it("applies highest qualifying wholesale tier automatically", () => {
+    const aqua = DEMO_PRODUCTS[0];
+    const line1 = buildCartLine(aqua, "base", 3);
+    expect(line1.unitPriceIdr).toBe(3500);
+    expect(line1.appliedTierLabel).toBeUndefined();
+
+    const line6 = buildCartLine(aqua, "base", 6);
+    expect(line6.unitPriceIdr).toBe(3200);
+    expect(line6.appliedTierLabel).toBe("Grosir 6+");
+    expect(line6.savingsPerUnitIdr).toBe(300);
+
+    const line15 = buildCartLine(aqua, "base", 15);
+    expect(line15.unitPriceIdr).toBe(3000);
+    expect(line15.appliedTierLabel).toBe("Grosir 12+");
+    expect(line15.subtotalIdr).toBe(45000);
+  });
+
+  it("computes multi-unit stock deduction and promo + tax totals", () => {
+    const aqua = DEMO_PRODUCTS[0];
+    const dusLine = buildCartLine(aqua, "unit-1b", 2); // 2 Dus x 74.000 = 148.000
+    expect(dusLine.conversionQty).toBe(24);
+    expect(calculateBaseStockDeduction(dusLine.qty, dusLine.conversionQty)).toBe(48);
+
+    const promo10 = DEMO_PROMOS[0]; // HEMAT10 (10% min 100k)
+    const totals = calculateCartTotals([dusLine], 1100, 3000, promo10); // 11% tax, 3000 manual disc
+    // subtotal = 148000, promo = 14800, manual = 3000 -> totalDiscount = 17800
+    // afterDiscount = 130200 -> tax 11% = 14322 -> total = 144522
+    expect(totals.subtotalIdr).toBe(148000);
+    expect(totals.promoDiscountIdr).toBe(14800);
+    expect(totals.totalDiscountIdr).toBe(17800);
+    expect(totals.taxIdr).toBe(14322);
+    expect(totals.totalIdr).toBe(144522);
+  });
+
+  it("supports custom negotiated unit price", () => {
+    const indomie = DEMO_PRODUCTS[1];
+    const negoLine = buildCartLine(indomie, "base", 5, { customUnitPriceIdr: 3000 });
+    expect(negoLine.isCustomPrice).toBe(true);
+    expect(negoLine.unitPriceIdr).toBe(3000);
+    expect(negoLine.subtotalIdr).toBe(15000);
+  });
+});

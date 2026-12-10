@@ -1,0 +1,16 @@
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+*.tmp
+node_modules/
+web/dist/
+web/.env.local
+supabase/.env
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+.idea/
+*.apk
+*.tsbuildinfo

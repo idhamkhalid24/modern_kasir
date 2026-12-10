@@ -1,0 +1,480 @@
+import React, { useState } from "react";
+import {
+  Bell,
+  Bluetooth,
+  CheckCircle2,
+  Database,
+  GitBranch,
+  Printer,
+  RefreshCw,
+  ShieldCheck,
+  Smartphone,
+} from "lucide-react";
+import { usePos } from "../context/PosContext";
+import {
+  listBluetoothPrinters,
+  openExternalApkDownload,
+  printEscPosThermal,
+  triggerNativeCheckUpdates,
+  type BluetoothPrinterDevice,
+} from "../services/androidBridge";
+
+export function SettingsPage() {
+  const {
+    brand,
+    deviceInfo,
+    updateState,
+    refreshGitHubConfig,
+    applyWebOtaUpdate,
+    integrations,
+    saveIntegrations,
+    activeOutlet,
+    updateOutlet,
+    keepScreenOn,
+    toggleKeepScreenOn,
+    sendTestNotification,
+    notify,
+  } = usePos();
+
+  const [sbUrl, setSbUrl] = useState(integrations.supabaseUrl);
+  const [sbAnon, setSbAnon] = useState(integrations.supabaseAnonKey);
+  const [midKey, setMidKey] = useState(integrations.midtransClientKey);
+  const [midProd, setMidProd] = useState(integrations.midtransIsProduction);
+  const [ghRepo, setGhRepo] = useState(integrations.githubRepo);
+
+  const [outletName, setOutletName] = useState(activeOutlet.name);
+  const [outletAddr, setOutletAddr] = useState(activeOutlet.address);
+  const [outletPhone, setOutletPhone] = useState(activeOutlet.phone);
+  const [tgChatId, setTgChatId] = useState(activeOutlet.telegramChatId);
+  const [receiptHeader, setReceiptHeader] = useState(activeOutlet.receiptHeader);
+  const [receiptFooter, setReceiptFooter] = useState(activeOutlet.receiptFooter);
+  const [taxRatePct, setTaxRatePct] = useState(String(activeOutlet.taxRateBps / 100));
+
+  const [printers, setPrinters] = useState<BluetoothPrinterDevice[]>(() => listBluetoothPrinters());
+
+  const handleSaveBackend = (e: React.FormEvent) => {
+    e.preventDefault();
+    saveIntegrations({
+      supabaseUrl: sbUrl,
+      supabaseAnonKey: sbAnon,
+      midtransClientKey: midKey,
+      midtransIsProduction: midProd,
+      githubRepo: ghRepo,
+    });
+  };
+
+  const handleSaveOutlet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await updateOutlet({
+      name: outletName,
+      address: outletAddr,
+      phone: outletPhone,
+      telegramChatId: tgChatId,
+      receiptHeader,
+      receiptFooter,
+      taxRateBps: Math.max(0, Math.round(Number(taxRatePct || 0) * 100)),
+    });
+  };
+
+  const handleScanPrinters = () => {
+    const found = listBluetoothPrinters();
+    setPrinters(found);
+    if (found.length === 0) {
+      notify(
+        "info",
+        deviceInfo.isAndroidApk
+          ? "Belum ada printer Bluetooth terpasang di Pengaturan Android."
+          : "Scan Bluetooth native tersedia di Android APK. Di PC gunakan print dialog browser.",
+      );
+    }
+  };
+
+  const handleTestPrint = () => {
+    const res = printEscPosThermal({
+      printerMac: integrations.printerMac,
+      paperWidthMm: integrations.printerWidthMm,
+      storeName: activeOutlet.name,
+      storeAddress: activeOutlet.address,
+      storePhone: activeOutlet.phone,
+      headerText: activeOutlet.receiptHeader,
+      footerText: activeOutlet.receiptFooter,
+      invoiceNo: "TEST-PRINT-001",
+      dateLabel: new Date().toLocaleString("id-ID"),
+      cashierName: "Admin",
+      customerName: "Tes Printer",
+      items: [
+        {
+          name: "Contoh Item Retail",
+          qtyLabel: "1 Pcs",
+          priceLabel: "Rp 10.000",
+          subtotalLabel: "Rp 10.000",
+        },
+      ],
+      subtotalLabel: "Rp 10.000",
+      discountLabel: "Rp 0",
+      taxLabel: "Rp 0",
+      totalLabel: "Rp 10.000",
+      paymentLabel: "TUNAI",
+      paidLabel: "Rp 10.000",
+      changeLabel: "Rp 0",
+    });
+    notify(res.ok ? "success" : "warning", res.message);
+  };
+
+  return (
+    <div className="space-y-5 p-4 lg:p-6">
+      <div>
+        <h1 className="text-lg font-bold text-text">Pengaturan Backend, Printer & Update GitHub</h1>
+        <p className="text-xs text-text-muted">
+          Isi kredensial Supabase, Midtrans, Telegram, dan cek update aplikasi dari GitHub tanpa
+          menghapus data lokal.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {/* 1. Kredensial Supabase, Midtrans, GitHub */}
+        <form
+          onSubmit={handleSaveBackend}
+          className="space-y-3 rounded-lg border border-border bg-surface p-5 shadow-card"
+        >
+          <div className="flex items-center gap-2 font-bold text-text">
+            <Database className="h-5 w-5 text-accent" />
+            <span>Koneksi Supabase, Midtrans & GitHub</span>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-text-muted">Supabase URL</label>
+            <input
+              value={sbUrl}
+              onChange={(e) => setSbUrl(e.target.value)}
+              placeholder="https://YOUR_PROJECT.supabase.co"
+              className="w-full rounded-md border border-border-input px-3 py-2 font-mono text-xs"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-text-muted">
+              Supabase Anon Key
+            </label>
+            <input
+              value={sbAnon}
+              onChange={(e) => setSbAnon(e.target.value)}
+              placeholder="eyJhbGciOi..."
+              className="w-full rounded-md border border-border-input px-3 py-2 font-mono text-xs"
+            />
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-text-muted">
+                Midtrans Client Key
+              </label>
+              <input
+                value={midKey}
+                onChange={(e) => setMidKey(e.target.value)}
+                placeholder="SB-Mid-client-..."
+                className="w-full rounded-md border border-border px-3 py-2 font-mono text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-text-muted">
+                Repo GitHub (user/repo)
+              </label>
+              <input
+                value={ghRepo}
+                onChange={(e) => setGhRepo(e.target.value)}
+                placeholder="username/pos-app"
+                className="w-full rounded-md border border-border px-3 py-2 font-mono text-xs"
+              />
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-xs font-medium text-text">
+            <input
+              type="checkbox"
+              checked={midProd}
+              onChange={(e) => setMidProd(e.target.checked)}
+            />
+            <span>Gunakan Midtrans Production Mode (centang jika bukan Sandbox)</span>
+          </label>
+          <p className="text-[11px] text-text-muted">
+            Catatan keamanan: Midtrans Server Key, Telegram Bot Token, dan Firebase Service Account
+            disimpan aman di <b>Supabase Edge Function Secrets</b> (bukan di aplikasi klien).
+          </p>
+          <button
+            type="submit"
+            className="w-full rounded-md bg-accent py-2.5 text-sm font-bold text-on-accent"
+          >
+            Simpan Koneksi Backend
+          </button>
+        </form>
+
+        {/* 2. Info Toko, Struk & Telegram Chat ID */}
+        <form
+          onSubmit={handleSaveOutlet}
+          className="space-y-3 rounded-lg border border-border bg-surface p-5 shadow-card"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-bold text-text">
+              <Bell className="h-5 w-5 text-accent" />
+              <span>Outlet, Struk & Bot Telegram</span>
+            </div>
+            <button
+              type="button"
+              onClick={sendTestNotification}
+              className="rounded-md border border-accent bg-teal-50 px-2.5 py-1 text-xs font-semibold text-accent"
+            >
+              Tes Telegram & FCM
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-text-muted">Nama Toko</label>
+              <input
+                value={outletName}
+                onChange={(e) => setOutletName(e.target.value)}
+                className="w-full rounded-md border border-border-input px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-text-muted">No Telepon</label>
+              <input
+                value={outletPhone}
+                onChange={(e) => setOutletPhone(e.target.value)}
+                className="w-full rounded-md border border-border px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-text-muted">Alamat Toko</label>
+            <input
+              value={outletAddr}
+              onChange={(e) => setOutletAddr(e.target.value)}
+              className="w-full rounded-md border border-border px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-text-muted">
+                Telegram Chat ID Owner/Grup
+              </label>
+              <input
+                value={tgChatId}
+                onChange={(e) => setTgChatId(e.target.value)}
+                placeholder="-100123456789"
+                className="w-full rounded-md border border-border px-3 py-2 font-mono text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-text-muted">Pajak PPN (%)</label>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                value={taxRatePct}
+                onChange={(e) => setTaxRatePct(e.target.value)}
+                className="w-full rounded-md border border-border px-3 py-2 font-mono text-sm"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-text-muted">Header Struk</label>
+            <input
+              value={receiptHeader}
+              onChange={(e) => setReceiptHeader(e.target.value)}
+              className="w-full rounded-md border border-border px-3 py-2 text-xs"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-text-muted">Footer Struk</label>
+            <input
+              value={receiptFooter}
+              onChange={(e) => setReceiptFooter(e.target.value)}
+              className="w-full rounded-md border border-border px-3 py-2 text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            className="w-full rounded-md bg-accent py-2.5 text-sm font-bold text-on-accent"
+          >
+            Simpan Pengaturan Toko
+          </button>
+        </form>
+
+        {/* 3. Printer Thermal & Perangkat */}
+        <div className="space-y-3 rounded-lg border border-border bg-surface p-5 shadow-card">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-bold text-text">
+              <Printer className="h-5 w-5 text-accent" />
+              <span>Printer Thermal Bluetooth & Layar</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleScanPrinters}
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-bg px-2.5 py-1 text-xs font-semibold"
+            >
+              <Bluetooth className="h-3.5 w-3.5 text-accent" />
+              <span>Scan Bluetooth</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-text-muted">Ukuran Kertas</label>
+              <select
+                value={integrations.printerWidthMm}
+                onChange={(e) =>
+                  saveIntegrations({ printerWidthMm: Number(e.target.value) === 80 ? 80 : 58 })
+                }
+                className="w-full rounded-md border border-border px-3 py-2 text-sm"
+              >
+                <option value={58}>Thermal 58mm</option>
+                <option value={80}>Thermal 80mm</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-text-muted">
+                Printer Terpilih
+              </label>
+              <select
+                value={integrations.printerMac}
+                onChange={(e) => {
+                  const found = printers.find((p) => p.address === e.target.value);
+                  saveIntegrations({
+                    printerMac: e.target.value,
+                    printerName: found?.name || "",
+                  });
+                }}
+                className="w-full rounded-md border border-border px-3 py-2 text-xs"
+              >
+                <option value="">Default / Browser Print</option>
+                {printers.map((p) => (
+                  <option key={p.address} value={p.address}>
+                    {p.name} ({p.address})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs font-medium text-text">
+            <input
+              type="checkbox"
+              checked={keepScreenOn}
+              onChange={(e) => toggleKeepScreenOn(e.target.checked)}
+            />
+            <span>Keep Screen On (Layar tetap menyala selama kasir dibuka di Android)</span>
+          </label>
+
+          <button
+            type="button"
+            onClick={handleTestPrint}
+            className="w-full rounded-md border border-accent bg-teal-50 py-2 text-sm font-semibold text-accent"
+          >
+            Tes Cetak Struk
+          </button>
+        </div>
+
+        {/* 4. GitHub Assets, OTA Update & Izin Android */}
+        <div className="space-y-3 rounded-lg border border-border bg-surface p-5 shadow-card">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-bold text-text">
+              <GitBranch className="h-5 w-5 text-accent" />
+              <span>Aset GitHub, Auto-Update & Android</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                refreshGitHubConfig();
+                triggerNativeCheckUpdates();
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-bg px-2.5 py-1 text-xs font-semibold"
+            >
+              <RefreshCw className="h-3.5 w-3.5 text-accent" />
+              <span>Cek Update</span>
+            </button>
+          </div>
+
+          <div className="space-y-1.5 rounded-md bg-bg p-3 text-xs">
+            <div className="flex justify-between">
+              <span className="text-text-muted">Brand Aktif (GitHub brand.json)</span>
+              <span className="font-semibold text-text">{brand.appName}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-text-muted">Platform</span>
+              <span className="font-mono font-semibold text-text">
+                {deviceInfo.isAndroidApk
+                  ? `Android APK v${deviceInfo.versionName} (${deviceInfo.versionCode})`
+                  : "Web / PC Browser"}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-text-muted">Versi Web GitHub</span>
+              <span className="font-mono text-text">
+                {updateState.manifest?.webVersion || "dev-local"}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-text-muted">Versi APK Terbaru di GitHub</span>
+              <span className="font-mono text-text">
+                v{updateState.manifest?.latestAndroidVersionName || "1.0.0"} (Build{" "}
+                {updateState.manifest?.latestAndroidVersionCode || 1})
+              </span>
+            </div>
+          </div>
+
+          {deviceInfo.fcmToken && (
+            <div className="rounded-md border border-border bg-bg p-2.5 text-[11px]">
+              <div className="mb-1 flex items-center gap-1 font-semibold text-text">
+                <Smartphone className="h-3.5 w-3.5 text-accent" />
+                <span>Firebase FCM Token Perangkat Ini:</span>
+              </div>
+              <div className="break-all font-mono text-text-muted">{deviceInfo.fcmToken}</div>
+            </div>
+          )}
+
+          <div className="rounded-md border border-border p-3 text-xs">
+            <div className="mb-1.5 flex items-center gap-1.5 font-bold text-text">
+              <ShieldCheck className="h-4 w-4 text-success" />
+              <span>Checklist Izin Aplikasi Android POS</span>
+            </div>
+            <div className="grid grid-cols-2 gap-1 text-[11px] text-text-muted">
+              {[
+                "Kamera (Barcode & Absen)",
+                "Bluetooth (Printer Thermal)",
+                "Lokasi GPS (Absensi & Outlet)",
+                "Internet & Network State",
+                "Penyimpanan / Media",
+                "Notifikasi Push (FCM)",
+                "Wake Lock (Layar Aktif)",
+                "Install APK Update GitHub",
+              ].map((perm) => (
+                <div key={perm} className="flex items-center gap-1">
+                  <CheckCircle2 className="h-3 w-3 shrink-0 text-success" />
+                  <span>{perm}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {updateState.hasWebUpdate && (
+              <button
+                type="button"
+                onClick={applyWebOtaUpdate}
+                className="flex-1 rounded-md bg-accent py-2 text-xs font-bold text-on-accent"
+              >
+                Terapkan Update Web Tanpa Hapus Data
+              </button>
+            )}
+            {updateState.manifest?.apkDownloadUrl && (
+              <button
+                type="button"
+                onClick={() => openExternalApkDownload(updateState.manifest!.apkDownloadUrl)}
+                className="flex-1 rounded-md border border-border bg-bg py-2 text-xs font-semibold text-text"
+              >
+                Download APK dari GitHub
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

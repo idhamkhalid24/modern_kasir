@@ -1,0 +1,143 @@
+{
+  "project_info": {
+    "project_number": "121946927047",
+    "project_id": "rocky-notif",
+    "storage_bucket": "rocky-notif.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:121946927047:android:9506ebc827414cf0dbf3e2",
+        "android_client_info": {
+          "package_name": "com.boot.rocky"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDpjR_PTKkwFT5SMYuqFLJ2oudvDSI6ClM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:121946927047:android:659019e791440e66dbf3e2",
+        "android_client_info": {
+          "package_name": "com.investor.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDpjR_PTKkwFT5SMYuqFLJ2oudvDSI6ClM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:121946927047:android:90c4e0cf98ef68cddbf3e2",
+        "android_client_info": {
+          "package_name": "com.jadwal.com"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDpjR_PTKkwFT5SMYuqFLJ2oudvDSI6ClM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:121946927047:android:9e17ee993266a1b3dbf3e2",
+        "android_client_info": {
+          "package_name": "com.modernkasir.aji"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDpjR_PTKkwFT5SMYuqFLJ2oudvDSI6ClM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:121946927047:android:2316ff5322c02ff0dbf3e2",
+        "android_client_info": {
+          "package_name": "com.rockyhijab.admin"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDpjR_PTKkwFT5SMYuqFLJ2oudvDSI6ClM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:121946927047:android:b2761e3f879e7307dbf3e2",
+        "android_client_info": {
+          "package_name": "com.rockyhijab.staff"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDpjR_PTKkwFT5SMYuqFLJ2oudvDSI6ClM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:121946927047:android:e5f06609576e7ad3dbf3e2",
+        "android_client_info": {
+          "package_name": "com.server.rocky"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDpjR_PTKkwFT5SMYuqFLJ2oudvDSI6ClM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

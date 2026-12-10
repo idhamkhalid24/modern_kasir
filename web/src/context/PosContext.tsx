@@ -1,0 +1,1917 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  DEMO_ATTENDANCES,
+  DEMO_CATEGORIES,
+  DEMO_CUSTOMERS,
+  DEMO_EMPLOYEES,
+  DEMO_OUTLETS,
+  DEMO_PRODUCTS,
+  DEMO_PROMOS,
+  DEMO_SHIFT,
+  DEMO_STOCK_MOVEMENTS,
+  DEMO_TRANSACTIONS,
+  DEMO_VOID_REQUESTS,
+} from "../data/demoData";
+import {
+  getAndroidDeviceInfo,
+  setKeepScreenOn,
+  type AndroidDeviceInfo,
+} from "../services/androidBridge";
+import {
+  applyBrandTheme,
+  applyCleanWebUpdate,
+  checkGitHubUpdates,
+  DEFAULT_BRAND_CONFIG,
+  fetchGitHubBrandConfig,
+  type UpdateCheckResult,
+} from "../services/githubSync";
+import { idbGet, idbSet } from "../services/storage";
+import {
+  getEffectiveIntegrations,
+  getSupabaseClient,
+  invokeEdgeFunction,
+  isSupabaseConfigured,
+} from "../services/supabaseClient";
+import type {
+  AttendanceRecord,
+  BrandConfig,
+  CartItem,
+  CashMovement,
+  Category,
+  Customer,
+  Employee,
+  HoldOrder,
+  Outlet,
+  PaymentEntry,
+  PaymentMethod,
+  Product,
+  Promo,
+  RuntimeIntegrations,
+  Shift,
+  StockMovement,
+  Transaction,
+  VoidRequest,
+} from "../types/pos";
+import {
+  buildCartLine,
+  calculateBaseStockDeduction,
+  calculateCartTotals,
+  findProductByBarcode,
+  generateInvoiceNo,
+  generateUuid,
+} from "../utils/pricing";
+
+export interface ToastNotice {
+  id: string;
+  tone: "info" | "success" | "warning" | "danger";
+  message: string;
+}
+
+interface PosContextValue {
+  brand: BrandConfig;
+  deviceInfo: AndroidDeviceInfo;
+  updateState: UpdateCheckResult;
+  refreshGitHubConfig: () => Promise<void>;
+  applyWebOtaUpdate: () => Promise<void>;
+
+  isOnline: boolean;
+  isDemoMode: boolean;
+  supabaseConnected: boolean;
+  integrations: RuntimeIntegrations;
+  saveIntegrations: (next: Partial<RuntimeIntegrations>) => void;
+
+  outlets: Outlet[];
+  activeOutlet: Outlet;
+  setActiveOutletId: (id: string) => void;
+  updateOutlet: (patch: Partial<Outlet>) => Promise<void>;
+
+  employees: Employee[];
+  currentUser: Employee | null;
+  loginWithPin: (pin: string) => boolean;
+  loginWithSupabaseEmail: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  registerOwnerSupabase: (
+    email: string,
+    password: string,
+    fullName: string,
+    outletName: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  loginDemoUser: (role?: Employee["role"]) => void;
+  logout: () => Promise<void>;
+  saveEmployee: (emp: Omit<Employee, "id"> & { id?: string }) => Promise<void>;
+
+  categories: Category[];
+  products: Product[];
+  saveProduct: (prod: Omit<Product, "id"> & { id?: string }) => Promise<void>;
+  deleteProduct: (id: string) => Promise<void>;
+  addBarcodeToCart: (barcode: string) => { ok: boolean; message: string };
+
+  cart: CartItem[];
+  selectedCustomerId: string | null;
+  setSelectedCustomerId: (id: string | null) => void;
+  selectedPromoId: string | null;
+  setSelectedPromoId: (id: string | null) => void;
+  manualDiscountIdr: number;
+  setManualDiscountIdr: (val: number) => void;
+  cartTotals: ReturnType<typeof calculateCartTotals>;
+  addToCart: (product: Product, unitId?: string | "base", qty?: number) => void;
+  updateCartItem: (
+    lineId: string,
+    patch: { qty?: number; unitId?: string | "base"; customUnitPriceIdr?: number; discountIdr?: number },
+  ) => void;
+  removeCartItem: (lineId: string) => void;
+  clearCart: () => void;
+
+  holdOrders: HoldOrder[];
+  holdCurrentCart: (label?: string) => void;
+  resumeHoldOrder: (holdId: string) => void;
+
+  activeShift: Shift | null;
+  shiftHistory: Shift[];
+  cashMovements: CashMovement[];
+  openShift: (openingCashIdr: number, notes?: string) => Promise<void>;
+  addCashMovement: (type: "in" | "out", amountIdr: number, category: string, note: string) => Promise<void>;
+  closeShift: (actualCashIdr: number, notes?: string) => Promise<void>;
+
+  transactions: Transaction[];
+  offlineQueueCount: number;
+  syncOfflineQueue: () => Promise<number>;
+  checkoutCart: (input: {
+    paymentMethod: PaymentMethod;
+    payments: PaymentEntry[];
+    notes?: string;
+    midtransType?: "qris" | "snap";
+  }) => Promise<{
+    ok: boolean;
+    transaction?: Transaction;
+    midtransData?: {
+      orderId: string;
+      snapToken?: string;
+      redirectUrl?: string;
+      qrisUrl?: string;
+    };
+    error?: string;
+  }>;
+  simulateMidtransSettled: (transactionId: string) => void;
+
+  voidRequests: VoidRequest[];
+  requestVoidOrRefund: (
+    transactionId: string,
+    requestType: "void" | "refund",
+    reason: string,
+  ) => Promise<{ ok: boolean; message: string }>;
+  localApproveVoid: (voidId: string, approve: boolean) => Promise<void>;
+
+  stockMovements: StockMovement[];
+  recordStockOpname: (productId: string, physicalQty: number, note: string) => Promise<void>;
+  recordSupplierPurchase: (input: {
+    supplierName: string;
+    invoiceNo: string;
+    productId: string;
+    unitName: string;
+    conversionQty: number;
+    qty: number;
+    unitCostIdr: number;
+    note: string;
+  }) => Promise<void>;
+
+  customers: Customer[];
+  promos: Promo[];
+  saveCustomer: (c: Omit<Customer, "id" | "outletId" | "points" | "totalSpentIdr"> & { id?: string }) => void;
+  savePromo: (p: Omit<Promo, "id" | "outletId"> & { id?: string }) => void;
+
+  attendances: AttendanceRecord[];
+  clockAttendance: (input: {
+    clockType: "in" | "out";
+    photoDataUrl?: string;
+    latitude?: number;
+    longitude?: number;
+    locationLabel: string;
+    note: string;
+  }) => Promise<void>;
+
+  keepScreenOn: boolean;
+  toggleKeepScreenOn: (enabled: boolean) => void;
+  sendTestNotification: () => Promise<{ ok: boolean; message: string }>;
+
+  toasts: ToastNotice[];
+  notify: (tone: ToastNotice["tone"], message: string) => void;
+  dismissToast: (id: string) => void;
+}
+
+const PosContext = createContext<PosContextValue | null>(null);
+
+export function PosProvider({ children }: { children: React.ReactNode }) {
+  const [brand, setBrand] = useState<BrandConfig>(DEFAULT_BRAND_CONFIG);
+  const [deviceInfo, setDeviceInfo] = useState<AndroidDeviceInfo>(() => getAndroidDeviceInfo());
+  const [updateState, setUpdateState] = useState<UpdateCheckResult>({
+    manifest: null,
+    hasWebUpdate: false,
+    hasApkUpdate: false,
+    forceApkUpdate: false,
+  });
+
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== "undefined" ? navigator.onLine : true,
+  );
+  const [runtimeOverrides, setRuntimeOverrides] = useState<Partial<RuntimeIntegrations>>({});
+  const integrations = useMemo(() => getEffectiveIntegrations(runtimeOverrides), [runtimeOverrides]);
+  const supabase = useMemo(() => getSupabaseClient(integrations), [integrations]);
+  const [supabaseUserId, setSupabaseUserId] = useState<string | null>(null);
+
+  const [outlets, setOutlets] = useState<Outlet[]>(DEMO_OUTLETS);
+  const [activeOutletId, setActiveOutletId] = useState<string>(DEMO_OUTLETS[0].id);
+  const activeOutlet = useMemo(
+    () => outlets.find((o) => o.id === activeOutletId) || outlets[0],
+    [outlets, activeOutletId],
+  );
+
+  const [employees, setEmployees] = useState<Employee[]>(DEMO_EMPLOYEES);
+  const [currentUser, setCurrentUser] = useState<Employee | null>(null);
+  const [categories, setCategories] = useState<Category[]>(DEMO_CATEGORIES);
+  const [products, setProducts] = useState<Product[]>(DEMO_PRODUCTS);
+  const [customers, setCustomers] = useState<Customer[]>(DEMO_CUSTOMERS);
+  const [promos, setPromos] = useState<Promo[]>(DEMO_PROMOS);
+
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
+  const [selectedPromoId, setSelectedPromoId] = useState<string | null>(null);
+  const [manualDiscountIdr, setManualDiscountIdr] = useState<number>(0);
+  const [holdOrders, setHoldOrders] = useState<HoldOrder[]>([]);
+
+  const [activeShift, setActiveShift] = useState<Shift | null>(DEMO_SHIFT);
+  const [shiftHistory, setShiftHistory] = useState<Shift[]>([]);
+  const [cashMovements, setCashMovements] = useState<CashMovement[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>(DEMO_TRANSACTIONS);
+  const [offlineQueue, setOfflineQueue] = useState<Transaction[]>([]);
+  const [stockMovements, setStockMovements] = useState<StockMovement[]>(DEMO_STOCK_MOVEMENTS);
+  const [attendances, setAttendances] = useState<AttendanceRecord[]>(DEMO_ATTENDANCES);
+  const [voidRequests, setVoidRequests] = useState<VoidRequest[]>(DEMO_VOID_REQUESTS);
+  const [keepScreenOnState, setKeepScreenOnState] = useState<boolean>(true);
+  const [toasts, setToasts] = useState<ToastNotice[]>([]);
+  const hydratedRef = useRef(false);
+
+  const notify = useCallback((tone: ToastNotice["tone"], message: string) => {
+    const id = generateUuid();
+    setToasts((prev) => [...prev.slice(-3), { id, tone, message }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const refreshGitHubConfig = useCallback(async () => {
+    const info = getAndroidDeviceInfo();
+    setDeviceInfo(info);
+    const [b, upd] = await Promise.all([
+      fetchGitHubBrandConfig(),
+      checkGitHubUpdates(info.versionCode),
+    ]);
+    setBrand(b);
+    applyBrandTheme(b);
+    setUpdateState(upd);
+  }, []);
+
+  // Hydrate persisted offline state from IndexedDB
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const [
+        savedOverrides,
+        savedUser,
+        savedProducts,
+        savedTxs,
+        savedQueue,
+        savedCart,
+        savedHolds,
+        savedShift,
+        savedShiftHist,
+        savedCashMovs,
+        savedStockMovs,
+        savedCustomers,
+        savedPromos,
+        savedVoids,
+        savedAttendances,
+        savedEmployees,
+      ] = await Promise.all([
+        idbGet<Partial<RuntimeIntegrations>>("integrations", {}),
+        idbGet<Employee | null>("currentUser", null),
+        idbGet<Product[]>("products", DEMO_PRODUCTS),
+        idbGet<Transaction[]>("transactions", DEMO_TRANSACTIONS),
+        idbGet<Transaction[]>("offlineQueue", []),
+        idbGet<CartItem[]>("cart", []),
+        idbGet<HoldOrder[]>("holdOrders", []),
+        idbGet<Shift | null>("activeShift", DEMO_SHIFT),
+        idbGet<Shift[]>("shiftHistory", []),
+        idbGet<CashMovement[]>("cashMovements", []),
+        idbGet<StockMovement[]>("stockMovements", DEMO_STOCK_MOVEMENTS),
+        idbGet<Customer[]>("customers", DEMO_CUSTOMERS),
+        idbGet<Promo[]>("promos", DEMO_PROMOS),
+        idbGet<VoidRequest[]>("voidRequests", DEMO_VOID_REQUESTS),
+        idbGet<AttendanceRecord[]>("attendances", DEMO_ATTENDANCES),
+        idbGet<Employee[]>("employees", DEMO_EMPLOYEES),
+      ]);
+      if (!alive) return;
+      setRuntimeOverrides(savedOverrides);
+      setCurrentUser(savedUser);
+      setProducts(savedProducts);
+      setTransactions(savedTxs);
+      setOfflineQueue(savedQueue);
+      setCart(savedCart);
+      setHoldOrders(savedHolds);
+      setActiveShift(savedShift);
+      setShiftHistory(savedShiftHist);
+      setCashMovements(savedCashMovs);
+      setStockMovements(savedStockMovs);
+      setCustomers(savedCustomers);
+      setPromos(savedPromos);
+      setVoidRequests(savedVoids);
+      setAttendances(savedAttendances);
+      setEmployees(savedEmployees);
+      hydratedRef.current = true;
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Persist critical states to IndexedDB on change
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("products", products);
+  }, [products]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("transactions", transactions);
+  }, [transactions]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("offlineQueue", offlineQueue);
+  }, [offlineQueue]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("cart", cart);
+  }, [cart]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("holdOrders", holdOrders);
+  }, [holdOrders]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("activeShift", activeShift);
+  }, [activeShift]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("shiftHistory", shiftHistory);
+  }, [shiftHistory]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("cashMovements", cashMovements);
+  }, [cashMovements]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("stockMovements", stockMovements);
+  }, [stockMovements]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("customers", customers);
+  }, [customers]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("promos", promos);
+  }, [promos]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("voidRequests", voidRequests);
+  }, [voidRequests]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("attendances", attendances);
+  }, [attendances]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("employees", employees);
+  }, [employees]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("currentUser", currentUser);
+  }, [currentUser]);
+
+  // Fetch GitHub brand & version manifest on boot and window focus
+  useEffect(() => {
+    refreshGitHubConfig();
+    const onFocus = () => {
+      refreshGitHubConfig();
+    };
+    window.addEventListener("focus", onFocus);
+    window.__onNativeFcmMessage = (payloadJson: string) => {
+      try {
+        const p = JSON.parse(payloadJson);
+        notify("info", `${p.title || "Notifikasi"}: ${p.body || ""}`);
+      } catch {
+        // ignore
+      }
+    };
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refreshGitHubConfig, notify]);
+
+  // Network listeners
+  useEffect(() => {
+    const goOnline = () => {
+      setIsOnline(true);
+      notify("success", "Koneksi kembali online");
+    };
+    const goOffline = () => {
+      setIsOnline(false);
+      notify("warning", "Mode Offline aktif. Transaksi tersimpan di perangkat.");
+    };
+    window.addEventListener("online", goOnline);
+    window.addEventListener("offline", goOffline);
+    return () => {
+      window.removeEventListener("online", goOnline);
+      window.removeEventListener("offline", goOffline);
+    };
+  }, [notify]);
+
+  // Keep screen on for Android cashier mode
+  useEffect(() => {
+    setKeepScreenOn(keepScreenOnState);
+  }, [keepScreenOnState]);
+
+  // Load Supabase live data when authenticated
+  const loadLiveOutletData = useCallback(
+    async (outletId: string) => {
+      if (!supabase) return;
+      const [catsRes, prodsRes, unitsRes, tiersRes, custRes, promoRes, txRes, shiftRes, voidRes] =
+        await Promise.all([
+          supabase.from("categories").select("*").eq("outlet_id", outletId).order("sort_order"),
+          supabase.from("products").select("*").eq("outlet_id", outletId).order("name"),
+          supabase.from("product_units").select("*").eq("outlet_id", outletId),
+          supabase.from("wholesale_tiers").select("*").eq("outlet_id", outletId),
+          supabase.from("customers").select("*").eq("outlet_id", outletId).order("name"),
+          supabase.from("promos").select("*").eq("outlet_id", outletId),
+          supabase
+            .from("transactions")
+            .select("*, transaction_items(*), payments(*)")
+            .eq("outlet_id", outletId)
+            .order("created_at", { ascending: false })
+            .limit(80),
+          supabase
+            .from("shifts")
+            .select("*")
+            .eq("outlet_id", outletId)
+            .order("opened_at", { ascending: false })
+            .limit(10),
+          supabase
+            .from("void_requests")
+            .select("*")
+            .eq("outlet_id", outletId)
+            .order("created_at", { ascending: false })
+            .limit(30),
+        ]);
+
+      if (catsRes.data) {
+        setCategories(
+          catsRes.data.map((c) => ({
+            id: c.id,
+            outletId: c.outlet_id,
+            name: c.name,
+            color: c.color,
+            sortOrder: c.sort_order,
+          })),
+        );
+      }
+      if (prodsRes.data) {
+        const unitRows = unitsRes.data || [];
+        const tierRows = tiersRes.data || [];
+        setProducts(
+          prodsRes.data.map((p) => ({
+            id: p.id,
+            outletId: p.outlet_id,
+            categoryId: p.category_id || "",
+            sku: p.sku,
+            barcode: p.barcode || "",
+            name: p.name,
+            baseUnit: p.base_unit,
+            costPriceIdr: Number(p.cost_price_idr),
+            sellPriceIdr: Number(p.sell_price_idr),
+            stockQty: Number(p.stock_qty),
+            minStock: Number(p.min_stock),
+            imageUrl: p.image_url || undefined,
+            isActive: p.is_active,
+            units: unitRows
+              .filter((u) => u.product_id === p.id)
+              .map((u) => ({
+                id: u.id,
+                productId: u.product_id,
+                unitName: u.unit_name,
+                conversionQty: Number(u.conversion_qty),
+                barcode: u.barcode || "",
+                sellPriceIdr: Number(u.sell_price_idr),
+                isDefault: u.is_default,
+              })),
+            wholesaleTiers: tierRows
+              .filter((t) => t.product_id === p.id)
+              .map((t) => ({
+                id: t.id,
+                productId: t.product_id,
+                minQty: Number(t.min_qty),
+                unitPriceIdr: Number(t.unit_price_idr),
+                label: t.label,
+              })),
+          })),
+        );
+      }
+      if (custRes.data) {
+        setCustomers(
+          custRes.data.map((c) => ({
+            id: c.id,
+            outletId: c.outlet_id,
+            name: c.name,
+            phone: c.phone,
+            email: c.email,
+            memberTier: c.member_tier,
+            points: c.points,
+            totalSpentIdr: Number(c.total_spent_idr),
+            notes: c.notes,
+          })),
+        );
+      }
+      if (promoRes.data) {
+        setPromos(
+          promoRes.data.map((p) => ({
+            id: p.id,
+            outletId: p.outlet_id,
+            code: p.code,
+            name: p.name,
+            discountType: p.discount_type,
+            discountValue: p.discount_value,
+            minPurchaseIdr: Number(p.min_purchase_idr),
+            active: p.active,
+          })),
+        );
+      }
+      if (txRes.data) {
+        setTransactions(
+          txRes.data.map((t) => ({
+            id: t.id,
+            clientTxId: t.client_tx_id,
+            outletId: t.outlet_id,
+            shiftId: t.shift_id || undefined,
+            cashierName: t.cashier_name,
+            customerId: t.customer_id || undefined,
+            customerName: t.customer_name,
+            invoiceNo: t.invoice_no,
+            status: t.status,
+            subtotalIdr: Number(t.subtotal_idr),
+            discountIdr: Number(t.discount_idr),
+            taxIdr: Number(t.tax_idr),
+            totalIdr: Number(t.total_idr),
+            paymentMethod: t.payment_method,
+            items: (t.transaction_items || []).map((i: Record<string, unknown>) => ({
+              productId: String(i.product_id || ""),
+              productName: String(i.product_name),
+              sku: String(i.sku || ""),
+              unitName: String(i.unit_name),
+              conversionQty: Number(i.conversion_qty),
+              qty: Number(i.qty),
+              baseQtyDeducted: Number(i.base_qty_deducted),
+              unitPriceIdr: Number(i.unit_price_idr),
+              costPriceIdr: Number(i.cost_price_idr),
+              discountIdr: Number(i.discount_idr),
+              subtotalIdr: Number(i.subtotal_idr),
+              isCustomPrice: Boolean(i.is_custom_price),
+            })),
+            payments: (t.payments || []).map((p: Record<string, unknown>) => ({
+              provider: p.provider as PaymentEntry["provider"],
+              amountIdr: Number(p.amount_idr),
+              paidIdr: Number(p.paid_idr),
+              changeIdr: Number(p.change_idr),
+              midtransOrderId: p.midtrans_order_id ? String(p.midtrans_order_id) : undefined,
+              midtransSnapToken: p.midtrans_snap_token ? String(p.midtrans_snap_token) : undefined,
+              midtransRedirectUrl: p.midtrans_redirect_url
+                ? String(p.midtrans_redirect_url)
+                : undefined,
+              midtransQrisUrl: p.midtrans_qris_url ? String(p.midtrans_qris_url) : undefined,
+              status: p.status as PaymentEntry["status"],
+            })),
+            notes: t.notes || "",
+            createdAt: t.created_at,
+            synced: true,
+          })),
+        );
+      }
+      if (shiftRes.data) {
+        const mapped = shiftRes.data.map((s) => ({
+          id: s.id,
+          outletId: s.outlet_id,
+          cashierName: s.cashier_name,
+          openedAt: s.opened_at,
+          closedAt: s.closed_at || undefined,
+          openingCashIdr: Number(s.opening_cash_idr),
+          expectedCashIdr: Number(s.expected_cash_idr),
+          actualCashIdr: s.actual_cash_idr !== null ? Number(s.actual_cash_idr) : undefined,
+          cashSalesIdr: Number(s.cash_sales_idr),
+          nonCashSalesIdr: Number(s.non_cash_sales_idr),
+          pettyCashInIdr: Number(s.petty_cash_in_idr),
+          pettyCashOutIdr: Number(s.petty_cash_out_idr),
+          discrepancyIdr: Number(s.discrepancy_idr),
+          status: s.status,
+          notes: s.notes || "",
+        })) as Shift[];
+        setActiveShift(mapped.find((s) => s.status === "open") || null);
+        setShiftHistory(mapped.filter((s) => s.status === "closed"));
+      }
+      if (voidRes.data) {
+        setVoidRequests(
+          voidRes.data.map((v) => ({
+            id: v.id,
+            transactionId: v.transaction_id,
+            invoiceNo: v.invoice_no,
+            requestedByName: v.requested_by_name,
+            reason: v.reason,
+            requestType: v.request_type,
+            amountIdr: Number(v.amount_idr),
+            status: v.status,
+            decidedBy: v.decided_by || undefined,
+            createdAt: v.created_at,
+          })),
+        );
+      }
+    },
+    [supabase],
+  );
+
+  // Sync Supabase Auth session & Realtime listeners
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getSession().then(async ({ data }) => {
+      if (data.session?.user) {
+        setSupabaseUserId(data.session.user.id);
+        const { data: outletRows } = await supabase.from("outlets").select("*");
+        if (outletRows && outletRows.length > 0) {
+          const mappedOutlets: Outlet[] = outletRows.map((o) => ({
+            id: o.id,
+            name: o.name,
+            code: o.code,
+            address: o.address,
+            phone: o.phone,
+            city: o.city,
+            taxRateBps: o.tax_rate_bps,
+            receiptHeader: o.receipt_header,
+            receiptFooter: o.receipt_footer,
+            telegramChatId: o.telegram_chat_id || "",
+          }));
+          setOutlets(mappedOutlets);
+          setActiveOutletId(mappedOutlets[0].id);
+          await loadLiveOutletData(mappedOutlets[0].id);
+          // Register FCM token on Android APK
+          if (deviceInfo.fcmToken) {
+            await supabase.from("fcm_tokens").upsert(
+              {
+                outlet_id: mappedOutlets[0].id,
+                user_id: data.session.user.id,
+                device_label: deviceInfo.model,
+                platform: "android",
+                token: deviceInfo.fcmToken,
+              },
+              { onConflict: "token" },
+            );
+          }
+        }
+      }
+    });
+  }, [supabase, deviceInfo.fcmToken, deviceInfo.model, loadLiveOutletData]);
+
+  // Realtime listener for Midtrans & Telegram Void Approvals
+  useEffect(() => {
+    if (!supabase || !supabaseUserId || !activeOutlet?.id) return;
+    const channel = supabase
+      .channel(`pos-live-${activeOutlet.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "payments",
+          filter: `outlet_id=eq.${activeOutlet.id}`,
+        },
+        (payload) => {
+          const row = payload.new as Record<string, unknown>;
+          if (row.status === "settled") {
+            notify("success", `Pembayaran Midtrans ${row.midtrans_order_id || ""} LUNAS!`);
+            loadLiveOutletData(activeOutlet.id);
+          }
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "void_requests",
+          filter: `outlet_id=eq.${activeOutlet.id}`,
+        },
+        (payload) => {
+          const row = payload.new as Record<string, unknown>;
+          if (row.status !== "pending") {
+            notify(
+              row.status === "approved" ? "success" : "warning",
+              `Void ${row.invoice_no}: ${row.status === "approved" ? "DISETUJUI" : "DITOLAK"} oleh ${row.decided_by || "Owner"}`,
+            );
+            loadLiveOutletData(activeOutlet.id);
+          }
+        },
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, supabaseUserId, activeOutlet?.id, loadLiveOutletData, notify]);
+
+  const saveIntegrations = useCallback(
+    (next: Partial<RuntimeIntegrations>) => {
+      setRuntimeOverrides((prev) => {
+        const merged = { ...prev, ...next };
+        idbSet("integrations", merged);
+        return merged;
+      });
+      notify("success", "Konfigurasi integrasi disimpan");
+    },
+    [notify],
+  );
+
+  const isDemoMode = !supabase || !supabaseUserId;
+
+  const loginWithPin = useCallback(
+    (pin: string): boolean => {
+      const found = employees.find((e) => e.isActive && e.pinCode === pin.trim());
+      if (!found) return false;
+      setCurrentUser(found);
+      notify("success", `Selamat datang, ${found.fullName}`);
+      return true;
+    },
+    [employees, notify],
+  );
+
+  const loginDemoUser = useCallback(
+    (role: Employee["role"] = "owner") => {
+      const found = employees.find((e) => e.role === role) || employees[0];
+      setCurrentUser(found);
+      notify("info", `Masuk sebagai ${found.fullName} (Mode Demo Lokal)`);
+    },
+    [employees, notify],
+  );
+
+  const loginWithSupabaseEmail = useCallback(
+    async (email: string, password: string) => {
+      if (!supabase) return { ok: false, error: "Supabase URL/Anon Key belum diisi di Pengaturan" };
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error || !data.user) {
+        return { ok: false, error: error?.message || "Login gagal" };
+      }
+      setSupabaseUserId(data.user.id);
+      const { data: outletRows } = await supabase.from("outlets").select("*");
+      if (outletRows && outletRows.length > 0) {
+        const mappedOutlets: Outlet[] = outletRows.map((o) => ({
+          id: o.id,
+          name: o.name,
+          code: o.code,
+          address: o.address,
+          phone: o.phone,
+          city: o.city,
+          taxRateBps: o.tax_rate_bps,
+          receiptHeader: o.receipt_header,
+          receiptFooter: o.receipt_footer,
+          telegramChatId: o.telegram_chat_id || "",
+        }));
+        setOutlets(mappedOutlets);
+        setActiveOutletId(mappedOutlets[0].id);
+        await loadLiveOutletData(mappedOutlets[0].id);
+      }
+      setCurrentUser({
+        id: data.user.id,
+        outletId: outletRows?.[0]?.id || activeOutlet.id,
+        fullName: data.user.user_metadata?.full_name || email.split("@")[0],
+        email,
+        phone: "",
+        role: "owner",
+        pinCode: "1234",
+        commissionBps: 0,
+        isActive: true,
+      });
+      notify("success", "Login Supabase berhasil");
+      return { ok: true };
+    },
+    [supabase, activeOutlet.id, loadLiveOutletData, notify],
+  );
+
+  const registerOwnerSupabase = useCallback(
+    async (email: string, password: string, fullName: string, outletName: string) => {
+      if (!supabase) return { ok: false, error: "Supabase URL/Anon Key belum diisi" };
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: { data: { full_name: fullName } },
+      });
+      if (error) return { ok: false, error: error.message };
+      if (!data.session || !data.user) {
+        return {
+          ok: true,
+          error: "Pendaftaran berhasil! Cek email verifikasi Anda lalu login.",
+        };
+      }
+      setSupabaseUserId(data.user.id);
+      const { data: createdOutlet, error: outErr } = await supabase
+        .from("outlets")
+        .insert({ owner_id: data.user.id, name: outletName || "Toko Baru", code: "OUTLET-01" })
+        .select()
+        .single();
+      if (!outErr && createdOutlet) {
+        await supabase.from("profiles").insert({
+          user_id: data.user.id,
+          outlet_id: createdOutlet.id,
+          full_name: fullName,
+          email,
+          role: "owner",
+          pin_code: "1234",
+        });
+        setOutlets([
+          {
+            id: createdOutlet.id,
+            name: createdOutlet.name,
+            code: createdOutlet.code,
+            address: createdOutlet.address || "",
+            phone: createdOutlet.phone || "",
+            city: createdOutlet.city || "",
+            taxRateBps: createdOutlet.tax_rate_bps || 0,
+            receiptHeader: createdOutlet.receipt_header || "",
+            receiptFooter: createdOutlet.receipt_footer || "",
+            telegramChatId: createdOutlet.telegram_chat_id || "",
+          },
+        ]);
+        setActiveOutletId(createdOutlet.id);
+      }
+      setCurrentUser({
+        id: data.user.id,
+        outletId: createdOutlet?.id || activeOutlet.id,
+        fullName,
+        email,
+        phone: "",
+        role: "owner",
+        pinCode: "1234",
+        commissionBps: 0,
+        isActive: true,
+      });
+      notify("success", "Akun & Toko Supabase berhasil dibuat!");
+      return { ok: true };
+    },
+    [supabase, activeOutlet.id, notify],
+  );
+
+  const logout = useCallback(async () => {
+    if (supabase && supabaseUserId) {
+      await supabase.auth.signOut();
+      setSupabaseUserId(null);
+    }
+    setCurrentUser(null);
+  }, [supabase, supabaseUserId]);
+
+  const updateOutlet = useCallback(
+    async (patch: Partial<Outlet>) => {
+      setOutlets((prev) =>
+        prev.map((o) => (o.id === activeOutlet.id ? { ...o, ...patch } : o)),
+      );
+      if (supabase && supabaseUserId) {
+        await supabase
+          .from("outlets")
+          .update({
+            name: patch.name ?? activeOutlet.name,
+            address: patch.address ?? activeOutlet.address,
+            phone: patch.phone ?? activeOutlet.phone,
+            city: patch.city ?? activeOutlet.city,
+            tax_rate_bps: patch.taxRateBps ?? activeOutlet.taxRateBps,
+            receipt_header: patch.receiptHeader ?? activeOutlet.receiptHeader,
+            receipt_footer: patch.receiptFooter ?? activeOutlet.receiptFooter,
+            telegram_chat_id: patch.telegramChatId ?? activeOutlet.telegramChatId,
+          })
+          .eq("id", activeOutlet.id);
+      }
+      notify("success", "Data outlet diperbarui");
+    },
+    [supabase, supabaseUserId, activeOutlet, notify],
+  );
+
+  const saveEmployee = useCallback(
+    async (emp: Omit<Employee, "id"> & { id?: string }) => {
+      const id = emp.id || generateUuid();
+      const full: Employee = { ...emp, id };
+      setEmployees((prev) => {
+        const exists = prev.some((e) => e.id === id);
+        return exists ? prev.map((e) => (e.id === id ? full : e)) : [...prev, full];
+      });
+      notify("success", "Data karyawan disimpan");
+    },
+    [notify],
+  );
+
+  const saveProduct = useCallback(
+    async (prod: Omit<Product, "id"> & { id?: string }) => {
+      const id = prod.id || generateUuid();
+      const full: Product = {
+        ...prod,
+        id,
+        units: prod.units.map((u) => ({ ...u, productId: id })),
+        wholesaleTiers: prod.wholesaleTiers.map((t) => ({ ...t, productId: id })),
+      };
+      setProducts((prev) => {
+        const exists = prev.some((p) => p.id === id);
+        return exists ? prev.map((p) => (p.id === id ? full : p)) : [full, ...prev];
+      });
+      if (supabase && supabaseUserId) {
+        await supabase.from("products").upsert({
+          id,
+          outlet_id: activeOutlet.id,
+          category_id: prod.categoryId || null,
+          sku: prod.sku,
+          barcode: prod.barcode,
+          name: prod.name,
+          base_unit: prod.baseUnit,
+          cost_price_idr: prod.costPriceIdr,
+          sell_price_idr: prod.sellPriceIdr,
+          stock_qty: prod.stockQty,
+          min_stock: prod.minStock,
+          image_url: prod.imageUrl || "",
+          is_active: prod.isActive,
+        });
+      }
+      notify("success", `Produk "${prod.name}" disimpan`);
+    },
+    [supabase, supabaseUserId, activeOutlet.id, notify],
+  );
+
+  const deleteProduct = useCallback(
+    async (id: string) => {
+      setProducts((prev) => prev.filter((p) => p.id !== id));
+      if (supabase && supabaseUserId) {
+        await supabase.from("products").delete().eq("id", id);
+      }
+      notify("info", "Produk dihapus");
+    },
+    [supabase, supabaseUserId, notify],
+  );
+
+  // Cart & Barcode Engine
+  const addToCart = useCallback(
+    (product: Product, unitId: string | "base" = "base", qtyToAdd = 1) => {
+      setCart((prev) => {
+        const lineId = `${product.id}::${unitId}`;
+        const existing = prev.find((i) => i.lineId === lineId);
+        if (existing) {
+          const nextQty = existing.qty + qtyToAdd;
+          const updated = buildCartLine(product, unitId, nextQty, {
+            discountIdr: existing.discountIdr,
+            customUnitPriceIdr: existing.isCustomPrice ? existing.unitPriceIdr : undefined,
+            existingLineId: lineId,
+          });
+          return prev.map((i) => (i.lineId === lineId ? updated : i));
+        }
+        return [...prev, buildCartLine(product, unitId, qtyToAdd, { existingLineId: lineId })];
+      });
+    },
+    [],
+  );
+
+  const addBarcodeToCart = useCallback(
+    (barcode: string) => {
+      const hit = findProductByBarcode(products, barcode);
+      if (!hit) {
+        notify("warning", `Barcode "${barcode}" tidak ditemukan di katalog`);
+        return { ok: false, message: `Barcode "${barcode}" tidak ditemukan` };
+      }
+      addToCart(hit.product, hit.unitId, 1);
+      const unitObj =
+        hit.unitId !== "base" ? hit.product.units.find((u) => u.id === hit.unitId) : undefined;
+      const unitLabel = unitObj ? unitObj.unitName : hit.product.baseUnit;
+      notify("success", `+1 ${hit.product.name} (${unitLabel})`);
+      return { ok: true, message: `Ditambahkan: ${hit.product.name}` };
+    },
+    [products, addToCart, notify],
+  );
+
+  const updateCartItem = useCallback(
+    (
+      lineId: string,
+      patch: { qty?: number; unitId?: string | "base"; customUnitPriceIdr?: number; discountIdr?: number },
+    ) => {
+      setCart((prev) =>
+        prev
+          .map((item) => {
+            if (item.lineId !== lineId) return item;
+            const product = products.find((p) => p.id === item.productId);
+            if (!product) return item;
+            const targetUnitId = patch.unitId ?? item.unitId;
+            const targetQty = patch.qty ?? item.qty;
+            if (targetQty <= 0) return null;
+            return buildCartLine(product, targetUnitId, targetQty, {
+              discountIdr: patch.discountIdr ?? item.discountIdr,
+              customUnitPriceIdr:
+                patch.customUnitPriceIdr !== undefined
+                  ? patch.customUnitPriceIdr
+                  : patch.unitId && patch.unitId !== item.unitId
+                    ? undefined
+                    : item.isCustomPrice
+                      ? item.unitPriceIdr
+                      : undefined,
+              existingLineId: `${product.id}::${targetUnitId}`,
+            });
+          })
+          .filter((x): x is CartItem => x !== null),
+      );
+    },
+    [products],
+  );
+
+  const removeCartItem = useCallback((lineId: string) => {
+    setCart((prev) => prev.filter((i) => i.lineId !== lineId));
+  }, []);
+
+  const clearCart = useCallback(() => {
+    setCart([]);
+    setSelectedCustomerId(null);
+    setSelectedPromoId(null);
+    setManualDiscountIdr(0);
+  }, []);
+
+  const selectedPromo = useMemo(
+    () => promos.find((p) => p.id === selectedPromoId) || null,
+    [promos, selectedPromoId],
+  );
+
+  const cartTotals = useMemo(
+    () =>
+      calculateCartTotals(cart, activeOutlet.taxRateBps, manualDiscountIdr, selectedPromo),
+    [cart, activeOutlet.taxRateBps, manualDiscountIdr, selectedPromo],
+  );
+
+  const holdCurrentCart = useCallback(
+    (label?: string) => {
+      if (cart.length === 0) return;
+      const customer = customers.find((c) => c.id === selectedCustomerId);
+      const hold: HoldOrder = {
+        id: generateUuid(),
+        label: label || `Antrian #${holdOrders.length + 1}`,
+        customerId: customer?.id,
+        customerName: customer?.name || "Umum",
+        items: cart,
+        createdAt: new Date().toISOString(),
+      };
+      setHoldOrders((prev) => [hold, ...prev]);
+      clearCart();
+      notify("info", `Transaksi disimpan sementara (${hold.label})`);
+    },
+    [cart, customers, selectedCustomerId, holdOrders.length, clearCart, notify],
+  );
+
+  const resumeHoldOrder = useCallback(
+    (holdId: string) => {
+      const target = holdOrders.find((h) => h.id === holdId);
+      if (!target) return;
+      setCart(target.items);
+      setSelectedCustomerId(target.customerId || null);
+      setHoldOrders((prev) => prev.filter((h) => h.id !== holdId));
+      notify("info", `Melanjutkan ${target.label}`);
+    },
+    [holdOrders, notify],
+  );
+
+  // Shifts
+  const openShift = useCallback(
+    async (openingCashIdr: number, notes = "") => {
+      const shift: Shift = {
+        id: generateUuid(),
+        outletId: activeOutlet.id,
+        cashierName: currentUser?.fullName || "Kasir",
+        openedAt: new Date().toISOString(),
+        openingCashIdr,
+        expectedCashIdr: openingCashIdr,
+        cashSalesIdr: 0,
+        nonCashSalesIdr: 0,
+        pettyCashInIdr: 0,
+        pettyCashOutIdr: 0,
+        discrepancyIdr: 0,
+        status: "open",
+        notes,
+      };
+      setActiveShift(shift);
+      if (supabase && supabaseUserId) {
+        await supabase.from("shifts").insert({
+          id: shift.id,
+          outlet_id: shift.outletId,
+          cashier_name: shift.cashierName,
+          opening_cash_idr: shift.openingCashIdr,
+          expected_cash_idr: shift.expectedCashIdr,
+          status: "open",
+          notes: shift.notes,
+        });
+      }
+      notify("success", "Shift kasir berhasil dibuka");
+    },
+    [activeOutlet.id, currentUser?.fullName, supabase, supabaseUserId, notify],
+  );
+
+  const addCashMovement = useCallback(
+    async (type: "in" | "out", amountIdr: number, category: string, note: string) => {
+      if (!activeShift) {
+        notify("warning", "Buka shift terlebih dahulu");
+        return;
+      }
+      const mov: CashMovement = {
+        id: generateUuid(),
+        shiftId: activeShift.id,
+        createdBy: currentUser?.fullName || "Kasir",
+        movementType: type,
+        amountIdr,
+        category,
+        note,
+        createdAt: new Date().toISOString(),
+      };
+      setCashMovements((prev) => [mov, ...prev]);
+      setActiveShift((prev) =>
+        prev
+          ? {
+              ...prev,
+              pettyCashInIdr: prev.pettyCashInIdr + (type === "in" ? amountIdr : 0),
+              pettyCashOutIdr: prev.pettyCashOutIdr + (type === "out" ? amountIdr : 0),
+              expectedCashIdr: prev.expectedCashIdr + (type === "in" ? amountIdr : -amountIdr),
+            }
+          : prev,
+      );
+      if (supabase && supabaseUserId) {
+        await supabase.from("cash_movements").insert({
+          id: mov.id,
+          outlet_id: activeOutlet.id,
+          shift_id: activeShift.id,
+          created_by: mov.createdBy,
+          movement_type: type,
+          amount_idr: amountIdr,
+          category,
+          note,
+        });
+      }
+      notify("success", `Kas ${type === "in" ? "Masuk" : "Keluar"} dicatat`);
+    },
+    [activeShift, currentUser?.fullName, supabase, supabaseUserId, activeOutlet.id, notify],
+  );
+
+  const closeShift = useCallback(
+    async (actualCashIdr: number, notes = "") => {
+      if (!activeShift) return;
+      const discrepancy = actualCashIdr - activeShift.expectedCashIdr;
+      const closed: Shift = {
+        ...activeShift,
+        closedAt: new Date().toISOString(),
+        actualCashIdr,
+        discrepancyIdr: discrepancy,
+        status: "closed",
+        notes: notes || activeShift.notes,
+      };
+      setShiftHistory((prev) => [closed, ...prev]);
+      setActiveShift(null);
+
+      if (supabase && supabaseUserId) {
+        await supabase
+          .from("shifts")
+          .update({
+            closed_at: closed.closedAt,
+            actual_cash_idr: actualCashIdr,
+            discrepancy_idr: discrepancy,
+            status: "closed",
+            notes: closed.notes,
+          })
+          .eq("id", closed.id);
+        await invokeEdgeFunction(supabase, "notify-event", {
+          event_type: "shift_closed",
+          outlet_id: activeOutlet.id,
+          payload: {
+            cashier_name: closed.cashierName,
+            opening_cash_idr: closed.openingCashIdr,
+            cash_sales_idr: closed.cashSalesIdr,
+            non_cash_sales_idr: closed.nonCashSalesIdr,
+            expected_cash_idr: closed.expectedCashIdr,
+            actual_cash_idr: actualCashIdr,
+            discrepancy_idr: discrepancy,
+          },
+        });
+      }
+      notify("success", "Shift ditutup & rekap dikirim ke Bot Telegram / Owner");
+    },
+    [activeShift, supabase, supabaseUserId, activeOutlet.id, notify],
+  );
+
+  // Sync offline transactions to Supabase RPC
+  const pushTransactionToSupabase = useCallback(
+    async (tx: Transaction): Promise<{ ok: boolean; lowStocks: Array<{ name: string; stock_qty: number; min_stock: number }> }> => {
+      if (!supabase || !supabaseUserId) return { ok: false, lowStocks: [] };
+      const { data, error } = await supabase.rpc("process_pos_checkout", {
+        p_outlet_id: tx.outletId,
+        p_shift_id: tx.shiftId || null,
+        p_cashier_id: null,
+        p_cashier_name: tx.cashierName,
+        p_customer_id: tx.customerId || null,
+        p_customer_name: tx.customerName,
+        p_invoice_no: tx.invoiceNo,
+        p_client_tx_id: tx.clientTxId,
+        p_subtotal_idr: tx.subtotalIdr,
+        p_discount_idr: tx.discountIdr,
+        p_tax_idr: tx.taxIdr,
+        p_total_idr: tx.totalIdr,
+        p_payment_method: tx.paymentMethod,
+        p_status: tx.status,
+        p_notes: tx.notes,
+        p_items: tx.items.map((i) => ({
+          product_id: i.productId,
+          product_name: i.productName,
+          sku: i.sku,
+          unit_name: i.unitName,
+          conversion_qty: i.conversionQty,
+          qty: i.qty,
+          base_qty_deducted: i.baseQtyDeducted,
+          unit_price_idr: i.unitPriceIdr,
+          cost_price_idr: i.costPriceIdr,
+          discount_idr: i.discountIdr,
+          subtotal_idr: i.subtotalIdr,
+          is_custom_price: i.isCustomPrice,
+        })),
+        p_payments: tx.payments.map((p) => ({
+          provider: p.provider,
+          amount_idr: p.amountIdr,
+          paid_idr: p.paidIdr,
+          change_idr: p.changeIdr,
+          midtrans_order_id: p.midtransOrderId || "",
+          status: p.status,
+        })),
+      });
+
+      if (error) return { ok: false, lowStocks: [] };
+      return {
+        ok: true,
+        lowStocks: (data?.low_stock_products || []) as Array<{
+          name: string;
+          stock_qty: number;
+          min_stock: number;
+        }>,
+      };
+    },
+    [supabase, supabaseUserId],
+  );
+
+  const syncOfflineQueue = useCallback(async () => {
+    if (!supabase || !supabaseUserId || !isOnline || offlineQueue.length === 0) return 0;
+    let syncedCount = 0;
+    const remaining: Transaction[] = [];
+    for (const tx of offlineQueue) {
+      const res = await pushTransactionToSupabase(tx);
+      if (res.ok) {
+        syncedCount++;
+        setTransactions((prev) =>
+          prev.map((item) => (item.clientTxId === tx.clientTxId ? { ...item, synced: true } : item)),
+        );
+      } else {
+        remaining.push(tx);
+      }
+    }
+    setOfflineQueue(remaining);
+    if (syncedCount > 0) {
+      notify("success", `${syncedCount} transaksi offline berhasil disinkronkan ke cloud`);
+    }
+    return syncedCount;
+  }, [supabase, supabaseUserId, isOnline, offlineQueue, pushTransactionToSupabase, notify]);
+
+  useEffect(() => {
+    if (isOnline && supabase && supabaseUserId && offlineQueue.length > 0) {
+      syncOfflineQueue();
+    }
+  }, [isOnline, supabase, supabaseUserId, offlineQueue.length, syncOfflineQueue]);
+
+  // Checkout Cart (Tunai, Transfer, Split, Midtrans QRIS/Snap)
+  const checkoutCart = useCallback(
+    async (input: {
+      paymentMethod: PaymentMethod;
+      payments: PaymentEntry[];
+      notes?: string;
+      midtransType?: "qris" | "snap";
+    }) => {
+      if (cart.length === 0) {
+        return { ok: false, error: "Keranjang belanja masih kosong" };
+      }
+
+      const isMidtrans =
+        input.paymentMethod === "midtrans_qris" || input.paymentMethod === "midtrans_snap";
+      const customer = customers.find((c) => c.id === selectedCustomerId);
+      const txId = generateUuid();
+      const clientTxId = generateUuid();
+      const invoiceNo = generateInvoiceNo("INV");
+
+      const txItems = cart.map((c) => ({
+        productId: c.productId,
+        productName: c.productName,
+        sku: c.sku,
+        unitName: c.unitName,
+        conversionQty: c.conversionQty,
+        qty: c.qty,
+        baseQtyDeducted: calculateBaseStockDeduction(c.qty, c.conversionQty),
+        unitPriceIdr: c.unitPriceIdr,
+        costPriceIdr: c.costPriceIdr,
+        discountIdr: c.discountIdr,
+        subtotalIdr: c.subtotalIdr,
+        isCustomPrice: c.isCustomPrice,
+      }));
+
+      const tx: Transaction = {
+        id: txId,
+        clientTxId,
+        outletId: activeOutlet.id,
+        shiftId: activeShift?.id,
+        cashierName: currentUser?.fullName || "Kasir",
+        customerId: customer?.id,
+        customerName: customer?.name || "Umum",
+        invoiceNo,
+        status: isMidtrans ? "pending_payment" : "paid",
+        subtotalIdr: cartTotals.subtotalIdr,
+        discountIdr: cartTotals.totalDiscountIdr,
+        taxIdr: cartTotals.taxIdr,
+        totalIdr: cartTotals.totalIdr,
+        paymentMethod: input.paymentMethod,
+        items: txItems,
+        payments: input.payments,
+        notes: input.notes || "",
+        createdAt: new Date().toISOString(),
+        synced: false,
+      };
+
+      // Update stok & ledger lokal segera untuk transaksi langsung lunas
+      const newlyLowStocks: Array<{ name: string; stock_qty: number; min_stock: number }> = [];
+      if (!isMidtrans) {
+        setProducts((prev) =>
+          prev.map((p) => {
+            const deducted = txItems
+              .filter((i) => i.productId === p.id)
+              .reduce((s, i) => s + i.baseQtyDeducted, 0);
+            if (deducted <= 0) return p;
+            const nextStock = Math.round((p.stockQty - deducted) * 1000) / 1000;
+            if (nextStock <= p.minStock) {
+              newlyLowStocks.push({ name: p.name, stock_qty: nextStock, min_stock: p.minStock });
+            }
+            return { ...p, stockQty: nextStock };
+          }),
+        );
+
+        setStockMovements((prev) => [
+          ...txItems.map((i) => {
+            const prod = products.find((p) => p.id === i.productId);
+            const before = prod?.stockQty ?? 0;
+            return {
+              id: generateUuid(),
+              productId: i.productId,
+              productName: i.productName,
+              refType: "sale" as const,
+              qtyDelta: -i.baseQtyDeducted,
+              stockBefore: before,
+              stockAfter: Math.round((before - i.baseQtyDeducted) * 1000) / 1000,
+              note: `Penjualan ${invoiceNo} (${i.qty} ${i.unitName})`,
+              createdBy: tx.cashierName,
+              createdAt: tx.createdAt,
+            };
+          }),
+          ...prev,
+        ]);
+
+        // Update shift & customer points lokal
+        const cashSum = input.payments
+          .filter((p) => p.provider === "cash")
+          .reduce((s, p) => s + p.amountIdr, 0);
+        const nonCashSum = input.payments
+          .filter((p) => p.provider !== "cash")
+          .reduce((s, p) => s + p.amountIdr, 0);
+
+        setActiveShift((prev) =>
+          prev
+            ? {
+                ...prev,
+                cashSalesIdr: prev.cashSalesIdr + cashSum,
+                nonCashSalesIdr: prev.nonCashSalesIdr + nonCashSum,
+                expectedCashIdr: prev.expectedCashIdr + cashSum,
+              }
+            : prev,
+        );
+
+        if (customer) {
+          setCustomers((prev) =>
+            prev.map((c) =>
+              c.id === customer.id
+                ? {
+                    ...c,
+                    totalSpentIdr: c.totalSpentIdr + tx.totalIdr,
+                    points: c.points + Math.floor(tx.totalIdr / 10000),
+                  }
+                : c,
+            ),
+          );
+        }
+      }
+
+      setTransactions((prev) => [tx, ...prev]);
+      clearCart();
+
+      // Sync to Supabase jika online & terkonfigurasi
+      if (supabase && supabaseUserId && isOnline) {
+        const res = await pushTransactionToSupabase(tx);
+        if (res.ok) {
+          tx.synced = true;
+          setTransactions((prev) =>
+            prev.map((item) => (item.id === tx.id ? { ...item, synced: true } : item)),
+          );
+
+          if (!isMidtrans) {
+            await invokeEdgeFunction(supabase, "notify-event", {
+              event_type: "new_sale",
+              outlet_id: activeOutlet.id,
+              payload: {
+                invoice_no: invoiceNo,
+                cashier_name: tx.cashierName,
+                total_idr: tx.totalIdr,
+                payment_method: tx.paymentMethod,
+              },
+            });
+            const lowToAlert = res.lowStocks.length > 0 ? res.lowStocks : newlyLowStocks;
+            if (lowToAlert.length > 0) {
+              await invokeEdgeFunction(supabase, "notify-event", {
+                event_type: "low_stock",
+                outlet_id: activeOutlet.id,
+                payload: { products: lowToAlert },
+              });
+            }
+          } else {
+            const midRes = await invokeEdgeFunction<{
+              order_id: string;
+              snap_token?: string;
+              redirect_url?: string;
+              qris_url?: string;
+            }>(supabase, "midtrans-create-tx", {
+              transaction_id: tx.id,
+              invoice_no: invoiceNo,
+              amount_idr: tx.totalIdr,
+              payment_type: input.midtransType || "qris",
+              customer_name: customer?.name || "Pelanggan Toko",
+              customer_email: customer?.email || "pelanggan@toko.local",
+            });
+            if (midRes.error || !midRes.data) {
+              return { ok: true, transaction: tx, error: midRes.error || "Gagal membuat Midtrans" };
+            }
+            return {
+              ok: true,
+              transaction: tx,
+              midtransData: {
+                orderId: midRes.data.order_id,
+                snapToken: midRes.data.snap_token,
+                redirectUrl: midRes.data.redirect_url,
+                qrisUrl: midRes.data.qris_url,
+              },
+            };
+          }
+        } else if (!isMidtrans) {
+          setOfflineQueue((prev) => [...prev, tx]);
+        }
+      } else {
+        if (!isMidtrans) {
+          setOfflineQueue((prev) => [...prev, tx]);
+        }
+      }
+
+      return { ok: true, transaction: tx };
+    },
+    [
+      cart,
+      customers,
+      selectedCustomerId,
+      activeOutlet.id,
+      activeShift?.id,
+      currentUser?.fullName,
+      cartTotals,
+      products,
+      clearCart,
+      supabase,
+      supabaseUserId,
+      isOnline,
+      pushTransactionToSupabase,
+    ],
+  );
+
+  const simulateMidtransSettled = useCallback(
+    (transactionId: string) => {
+      const tx = transactions.find((t) => t.id === transactionId);
+      if (!tx || tx.status === "paid") return;
+      setTransactions((prev) =>
+        prev.map((t) =>
+          t.id === transactionId
+            ? {
+                ...t,
+                status: "paid",
+                payments: t.payments.map((p) => ({ ...p, status: "settled" })),
+              }
+            : t,
+        ),
+      );
+      setProducts((prev) =>
+        prev.map((p) => {
+          const deducted = tx.items
+            .filter((i) => i.productId === p.id)
+            .reduce((s, i) => s + i.baseQtyDeducted, 0);
+          return deducted > 0
+            ? { ...p, stockQty: Math.round((p.stockQty - deducted) * 1000) / 1000 }
+            : p;
+        }),
+      );
+      setActiveShift((prev) =>
+        prev ? { ...prev, nonCashSalesIdr: prev.nonCashSalesIdr + tx.totalIdr } : prev,
+      );
+      notify("success", `Simulasi Midtrans ${tx.invoiceNo} LUNAS & stok terpotong`);
+    },
+    [transactions, notify],
+  );
+
+  // Void / Refund with Telegram Approval
+  const requestVoidOrRefund = useCallback(
+    async (transactionId: string, requestType: "void" | "refund", reason: string) => {
+      const tx = transactions.find((t) => t.id === transactionId);
+      if (!tx) return { ok: false, message: "Transaksi tidak ditemukan" };
+      const reqId = generateUuid();
+      const vr: VoidRequest = {
+        id: reqId,
+        transactionId: tx.id,
+        invoiceNo: tx.invoiceNo,
+        requestedByName: currentUser?.fullName || "Kasir",
+        reason: reason || "Salah input item",
+        requestType,
+        amountIdr: tx.totalIdr,
+        status: "pending",
+        createdAt: new Date().toISOString(),
+      };
+      setVoidRequests((prev) => [vr, ...prev]);
+      setTransactions((prev) =>
+        prev.map((t) => (t.id === tx.id ? { ...t, status: "void_requested" } : t)),
+      );
+
+      if (supabase && supabaseUserId && isOnline) {
+        await supabase.from("void_requests").insert({
+          id: vr.id,
+          outlet_id: activeOutlet.id,
+          transaction_id: tx.id,
+          invoice_no: tx.invoiceNo,
+          requested_by_name: vr.requestedByName,
+          reason: vr.reason,
+          request_type: requestType,
+          amount_idr: tx.totalIdr,
+        });
+        await supabase.from("transactions").update({ status: "void_requested" }).eq("id", tx.id);
+        await invokeEdgeFunction(supabase, "notify-event", {
+          event_type: "void_request",
+          outlet_id: activeOutlet.id,
+          payload: {
+            void_request_id: vr.id,
+            invoice_no: tx.invoiceNo,
+            request_type: requestType,
+            amount_idr: tx.totalIdr,
+            requested_by_name: vr.requestedByName,
+            reason: vr.reason,
+          },
+        });
+      }
+      notify("info", `Permintaan ${requestType.toUpperCase()} dikirim ke Telegram Owner`);
+      return { ok: true, message: "Menunggu persetujuan Owner" };
+    },
+    [transactions, currentUser?.fullName, supabase, supabaseUserId, isOnline, activeOutlet.id, notify],
+  );
+
+  const localApproveVoid = useCallback(
+    async (voidId: string, approve: boolean) => {
+      const target = voidRequests.find((v) => v.id === voidId);
+      if (!target || target.status !== "pending") return;
+      const decision = approve ? "approved" : "rejected";
+      setVoidRequests((prev) =>
+        prev.map((v) =>
+          v.id === voidId ? { ...v, status: decision, decidedBy: "Owner Lokal" } : v,
+        ),
+      );
+      const tx = transactions.find((t) => t.id === target.transactionId);
+      if (tx) {
+        if (approve) {
+          setTransactions((prev) =>
+            prev.map((t) =>
+              t.id === tx.id
+                ? { ...t, status: target.requestType === "refund" ? "refunded" : "voided" }
+                : t,
+            ),
+          );
+          setProducts((prev) =>
+            prev.map((p) => {
+              const restored = tx.items
+                .filter((i) => i.productId === p.id)
+                .reduce((s, i) => s + i.baseQtyDeducted, 0);
+              return restored > 0
+                ? { ...p, stockQty: Math.round((p.stockQty + restored) * 1000) / 1000 }
+                : p;
+            }),
+          );
+        } else {
+          setTransactions((prev) =>
+            prev.map((t) => (t.id === tx.id ? { ...t, status: "paid" } : t)),
+          );
+        }
+      }
+      if (supabase && supabaseUserId) {
+        await supabase.rpc("decide_void_request", {
+          p_void_request_id: voidId,
+          p_decision: decision,
+          p_decided_by: currentUser?.fullName || "Owner",
+        });
+      }
+      notify(approve ? "success" : "warning", `Permintaan ${target.invoiceNo} ${approve ? "disetujui" : "ditolak"}`);
+    },
+    [voidRequests, transactions, supabase, supabaseUserId, currentUser?.fullName, notify],
+  );
+
+  // Stock Opname & Supplier Purchases
+  const recordStockOpname = useCallback(
+    async (productId: string, physicalQty: number, note: string) => {
+      const prod = products.find((p) => p.id === productId);
+      if (!prod) return;
+      const diff = Math.round((physicalQty - prod.stockQty) * 1000) / 1000;
+      setProducts((prev) =>
+        prev.map((p) => (p.id === productId ? { ...p, stockQty: physicalQty } : p)),
+      );
+      setStockMovements((prev) => [
+        {
+          id: generateUuid(),
+          productId,
+          productName: prod.name,
+          refType: "opname",
+          qtyDelta: diff,
+          stockBefore: prod.stockQty,
+          stockAfter: physicalQty,
+          note: note || "Stock Opname",
+          createdBy: currentUser?.fullName || "Admin",
+          createdAt: new Date().toISOString(),
+        },
+        ...prev,
+      ]);
+      if (supabase && supabaseUserId) {
+        await supabase.from("products").update({ stock_qty: physicalQty }).eq("id", productId);
+        await supabase.from("stock_opnames").insert({
+          outlet_id: activeOutlet.id,
+          product_id: productId,
+          system_qty: prod.stockQty,
+          physical_qty: physicalQty,
+          diff_qty: diff,
+          note,
+          created_by: currentUser?.fullName || "Admin",
+        });
+      }
+      notify("success", `Stok Opname ${prod.name} disimpan (selisih ${diff})`);
+    },
+    [products, currentUser?.fullName, supabase, supabaseUserId, activeOutlet.id, notify],
+  );
+
+  const recordSupplierPurchase = useCallback(
+    async (input: {
+      supplierName: string;
+      invoiceNo: string;
+      productId: string;
+      unitName: string;
+      conversionQty: number;
+      qty: number;
+      unitCostIdr: number;
+      note: string;
+    }) => {
+      const prod = products.find((p) => p.id === input.productId);
+      if (!prod) return;
+      const baseAdded = calculateBaseStockDeduction(input.qty, input.conversionQty);
+      const nextStock = Math.round((prod.stockQty + baseAdded) * 1000) / 1000;
+      const nextBaseCost = Math.round(input.unitCostIdr / Math.max(1, input.conversionQty));
+
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.id === input.productId ? { ...p, stockQty: nextStock, costPriceIdr: nextBaseCost } : p,
+        ),
+      );
+      setStockMovements((prev) => [
+        {
+          id: generateUuid(),
+          productId: prod.id,
+          productName: prod.name,
+          refType: "purchase",
+          qtyDelta: baseAdded,
+          stockBefore: prod.stockQty,
+          stockAfter: nextStock,
+          note: `Pembelian ${input.invoiceNo} (${input.supplierName})`,
+          createdBy: currentUser?.fullName || "Gudang",
+          createdAt: new Date().toISOString(),
+        },
+        ...prev,
+      ]);
+      if (supabase && supabaseUserId) {
+        await supabase
+          .from("products")
+          .update({ stock_qty: nextStock, cost_price_idr: nextBaseCost })
+          .eq("id", prod.id);
+      }
+      notify("success", `Stok masuk +${baseAdded} ${prod.baseUnit} untuk ${prod.name}`);
+    },
+    [products, currentUser?.fullName, supabase, supabaseUserId, notify],
+  );
+
+  const saveCustomer = useCallback(
+    (c: Omit<Customer, "id" | "outletId" | "points" | "totalSpentIdr"> & { id?: string }) => {
+      const id = c.id || generateUuid();
+      setCustomers((prev) => {
+        const existing = prev.find((x) => x.id === id);
+        if (existing) {
+          return prev.map((x) => (x.id === id ? { ...x, ...c } : x));
+        }
+        return [
+          {
+            ...c,
+            id,
+            outletId: activeOutlet.id,
+            points: 0,
+            totalSpentIdr: 0,
+          },
+          ...prev,
+        ];
+      });
+      notify("success", "Data pelanggan disimpan");
+    },
+    [activeOutlet.id, notify],
+  );
+
+  const savePromo = useCallback(
+    (p: Omit<Promo, "id" | "outletId"> & { id?: string }) => {
+      const id = p.id || generateUuid();
+      setPromos((prev) => {
+        const exists = prev.some((x) => x.id === id);
+        const full: Promo = { ...p, id, outletId: activeOutlet.id };
+        return exists ? prev.map((x) => (x.id === id ? full : x)) : [full, ...prev];
+      });
+      notify("success", "Promo disimpan");
+    },
+    [activeOutlet.id, notify],
+  );
+
+  const clockAttendance = useCallback(
+    async (input: {
+      clockType: "in" | "out";
+      photoDataUrl?: string;
+      latitude?: number;
+      longitude?: number;
+      locationLabel: string;
+      note: string;
+    }) => {
+      const rec: AttendanceRecord = {
+        id: generateUuid(),
+        employeeName: currentUser?.fullName || "Karyawan",
+        clockType: input.clockType,
+        photoDataUrl: input.photoDataUrl,
+        latitude: input.latitude,
+        longitude: input.longitude,
+        locationLabel: input.locationLabel,
+        note: input.note,
+        createdAt: new Date().toISOString(),
+      };
+      setAttendances((prev) => [rec, ...prev]);
+      if (supabase && supabaseUserId) {
+        await supabase.from("attendances").insert({
+          outlet_id: activeOutlet.id,
+          employee_name: rec.employeeName,
+          clock_type: rec.clockType,
+          photo_url: rec.photoDataUrl || "",
+          latitude: rec.latitude ?? null,
+          longitude: rec.longitude ?? null,
+          location_label: rec.locationLabel,
+          note: rec.note,
+        });
+      }
+      notify("success", `Absen ${input.clockType === "in" ? "Masuk" : "Pulang"} tercatat`);
+    },
+    [currentUser?.fullName, supabase, supabaseUserId, activeOutlet.id, notify],
+  );
+
+  const sendTestNotification = useCallback(async () => {
+    if (!supabase || !supabaseUserId) {
+      notify("warning", "Mode Demo aktif: isi & login Supabase dahulu untuk mengetes Edge Function");
+      return { ok: false, message: "Belum terhubung ke Supabase" };
+    }
+    const { error } = await invokeEdgeFunction(supabase, "notify-event", {
+      event_type: "test_connection",
+      outlet_id: activeOutlet.id,
+      payload: {},
+    });
+    if (error) return { ok: false, message: error };
+    notify("success", "Tes notifikasi dikirim ke Telegram Bot & Firebase FCM!");
+    return { ok: true, message: "Terkirim ke Telegram & Firebase" };
+  }, [supabase, supabaseUserId, activeOutlet.id, notify]);
+
+  const applyWebOtaUpdate = useCallback(async () => {
+    if (!updateState.manifest) return;
+    await applyCleanWebUpdate(updateState.manifest.webVersion);
+  }, [updateState.manifest]);
+
+  return (
+    <PosContext.Provider
+      value={{
+        brand,
+        deviceInfo,
+        updateState,
+        refreshGitHubConfig,
+        applyWebOtaUpdate,
+        isOnline,
+        isDemoMode,
+        supabaseConnected: isSupabaseConfigured(integrations),
+        integrations,
+        saveIntegrations,
+        outlets,
+        activeOutlet,
+        setActiveOutletId,
+        updateOutlet,
+        employees,
+        currentUser,
+        loginWithPin,
+        loginWithSupabaseEmail,
+        registerOwnerSupabase,
+        loginDemoUser,
+        logout,
+        saveEmployee,
+        categories,
+        products,
+        saveProduct,
+        deleteProduct,
+        addBarcodeToCart,
+        cart,
+        selectedCustomerId,
+        setSelectedCustomerId,
+        selectedPromoId,
+        setSelectedPromoId,
+        manualDiscountIdr,
+        setManualDiscountIdr,
+        cartTotals,
+        addToCart,
+        updateCartItem,
+        removeCartItem,
+        clearCart,
+        holdOrders,
+        holdCurrentCart,
+        resumeHoldOrder,
+        activeShift,
+        shiftHistory,
+        cashMovements,
+        openShift,
+        addCashMovement,
+        closeShift,
+        transactions,
+        offlineQueueCount: offlineQueue.length,
+        syncOfflineQueue,
+        checkoutCart,
+        simulateMidtransSettled,
+        voidRequests,
+        requestVoidOrRefund,
+        localApproveVoid,
+        stockMovements,
+        recordStockOpname,
+        recordSupplierPurchase,
+        customers,
+        promos,
+        saveCustomer,
+        savePromo,
+        attendances,
+        clockAttendance,
+        keepScreenOn: keepScreenOnState,
+        toggleKeepScreenOn: setKeepScreenOnState,
+        sendTestNotification,
+        toasts,
+        notify,
+        dismissToast,
+      }}
+    >
+      {children}
+    </PosContext.Provider>
+  );
+}
+
+export function usePos() {
+  const ctx = useContext(PosContext);
+  if (!ctx) throw new Error("usePos must be used within PosProvider");
+  return ctx;
+}

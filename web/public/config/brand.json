@@ -1,0 +1,10 @@
+{
+  "appName": "KasirKU",
+  "tagline": "Aplikasi Kasir Retail & Minimarket",
+  "accentColor": "#0f766e",
+  "logoUrl": "./assets/logo-placeholder.svg",
+  "receiptHeader": "Terima kasih telah berbelanja di KasirKU",
+  "receiptFooter": "Simpan struk ini sebagai bukti transaksi yang sah.",
+  "supportTelegram": "@kasirku_support",
+  "githubRepo": "idhamkhalid24/modern_kasir"
+}

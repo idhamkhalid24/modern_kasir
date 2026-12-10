@@ -1,0 +1,13 @@
+project_id = "your-supabase-project-ref"
+
+[functions.midtrans-create-tx]
+verify_jwt = true
+
+[functions.midtrans-webhook]
+verify_jwt = false
+
+[functions.notify-event]
+verify_jwt = true
+
+[functions.telegram-bot]
+verify_jwt = false

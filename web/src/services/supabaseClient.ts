@@ -1,0 +1,62 @@
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { RuntimeIntegrations } from "../types/pos";
+
+let cachedClient: SupabaseClient | null = null;
+let cachedKey = "";
+
+export function getEffectiveIntegrations(runtime?: Partial<RuntimeIntegrations>): RuntimeIntegrations {
+  const envUrl = import.meta.env.VITE_SUPABASE_URL || "";
+  const envAnon = import.meta.env.VITE_SUPABASE_ANON_KEY || "";
+  const envMidtrans = import.meta.env.VITE_MIDTRANS_CLIENT_KEY || "";
+  const envMidProd = import.meta.env.VITE_MIDTRANS_IS_PRODUCTION === "true";
+  const envRepo = import.meta.env.VITE_GITHUB_REPO || "idhamkhalid24/modern_kasir";
+
+  const supabaseUrl = (runtime?.supabaseUrl || envUrl).trim();
+  const supabaseAnonKey = (runtime?.supabaseAnonKey || envAnon).trim();
+
+  return {
+    supabaseUrl,
+    supabaseAnonKey,
+    midtransClientKey: (runtime?.midtransClientKey || envMidtrans).trim(),
+    midtransIsProduction: runtime?.midtransIsProduction ?? envMidProd,
+    githubRepo: (runtime?.githubRepo || envRepo).trim(),
+    printerMac: runtime?.printerMac || "",
+    printerName: runtime?.printerName || "",
+    printerWidthMm: runtime?.printerWidthMm || 58,
+  };
+}
+
+export function isSupabaseConfigured(cfg: RuntimeIntegrations): boolean {
+  return (
+    Boolean(cfg.supabaseUrl) &&
+    Boolean(cfg.supabaseAnonKey) &&
+    !cfg.supabaseUrl.includes("YOUR_PROJECT_REF") &&
+    !cfg.supabaseAnonKey.includes("your-supabase")
+  );
+}
+
+export function getSupabaseClient(cfg: RuntimeIntegrations): SupabaseClient | null {
+  if (!isSupabaseConfigured(cfg)) return null;
+  const key = `${cfg.supabaseUrl}::${cfg.supabaseAnonKey}`;
+  if (!cachedClient || cachedKey !== key) {
+    cachedClient = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+    cachedKey = key;
+  }
+  return cachedClient;
+}
+
+export async function invokeEdgeFunction<T = unknown>(
+  client: SupabaseClient,
+  functionName: string,
+  body: Record<string, unknown>,
+): Promise<{ data: T | null; error: string | null }> {
+  try {
+    const { data, error } = await client.functions.invoke(functionName, { body });
+    if (error) {
+      return { data: null, error: error.message };
+    }
+    return { data: data as T, error: null };
+  } catch (err) {
+    return { data: null, error: (err as Error).message };
+  }
+}

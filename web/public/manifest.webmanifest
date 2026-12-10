@@ -1,0 +1,16 @@
+{
+  "name": "KasirKU - Kasir Retail & Bisnis",
+  "short_name": "KasirKU",
+  "description": "Aplikasi Kasir Retail, Stok Gudang, Midtrans, Bot Telegram, dan Firebase Notifikasi",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "./assets/logo-placeholder.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

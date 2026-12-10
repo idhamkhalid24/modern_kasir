@@ -1,0 +1,39 @@
+feature,area,priority,original,clone,notes
+Login staf dengan email Supabase dan PIN cepat kasir,onboarding,must,yes,yes,
+Pilih outlet dan buka tutup shift dengan modal kas awal,shifts,must,yes,yes,
+Kasir retail pencarian cepat dan input scanner barcode USB/Bluetooth,pos,must,yes,yes,
+Scan barcode produk menggunakan kamera Android dan webcam PC,pos,must,yes,yes,
+Dukungan multi-satuan per produk dengan konversi stok otomatis,pos,must,yes,yes,
+Harga grosir bertingkat otomatis berubah sesuai jumlah beli,pos,must,yes,yes,
+Simpan transaksi sementara (hold order) dan lanjutkan bayar,pos,must,yes,yes,
+Multipayment tunai dengan kembalian dan split payment,payments,must,yes,yes,
+Integrasi pembayaran Midtrans Snap dan QRIS via Supabase Edge Function,payments,must,yes,yes,Edge Function + Realtime siap diisi API key
+Cetak struk thermal 58mm/80mm via Bluetooth Android dan Print PC,pos,must,yes,yes,ESC/POS SPP di Android + CSS print di PC
+Manajemen produk SKU barcode kategori HPP harga jual dan stok minimum,inventory,must,yes,yes,
+Pengurangan stok otomatis saat transaksi dan pencatatan kartu stok,inventory,must,yes,yes,
+Stock opname dan penerimaan barang pembelian supplier,inventory,must,yes,yes,
+Mode offline kasir dengan antrian IndexedDB dan sinkronisasi otomatis,pos,must,yes,yes,
+Riwayat transaksi beserta pengajuan Void dan Refund,transactions,must,yes,yes,
+Laporan penjualan omzet HPP laba kotor dan breakdown metode bayar,reports,must,yes,yes,
+Tampilan responsif kompatibel layar PC desktop dan Android mobile,design,must,yes,yes,
+Izin aplikasi Android lengkap (Kamera Bluetooth Lokasi Storage Notifikasi),android,must,yes,yes,
+Pencatatan kas masuk dan kas keluar operasional (petty cash),shifts,should,yes,yes,
+Manajemen karyawan dan hak akses peran owner/manager/kasir/gudang,employees,should,yes,yes,
+Absensi digital karyawan dengan foto kamera dan koordinat GPS,employees,should,yes,yes,
+CRM database pelanggan member poin loyalitas dan promo diskon,crm,should,yes,yes,
+Notifikasi push real-time menggunakan Firebase Cloud Messaging (FCM),notifications,should,yes,yes,Siap diisi google-services.json & service account
+Export laporan transaksi dan stok ke format CSV,reports,should,yes,yes,
+Pengaturan outlet dan template header footer struk belanja,settings,should,yes,yes,
+Keep screen on agar layar tablet kasir tidak mati saat operasional,android,should,yes,yes,
+Multi-outlet switching dalam satu akun owner,onboarding,should,yes,yes,
+Pencatatan transaksi dengan harga tawar atau custom nominal,pos,should,yes,yes,
+Rekam transaksi komisi penjualan per karyawan,employees,could,yes,partial,Kolom commission_bps tersedia di skema & data staf
+Tampilan layar pelanggan kedua (dual screen customer display),pos,could,yes,no,Opsional masa depan
+Manajemen reservasi dan denah meja restoran F&B,pos,could,yes,skip,user memilih fokus Retail/Toko & Minimarket
+Integrasi API agregator pesan antar makanan (GoFood/GrabFood/ShopeeFood),integrations,could,yes,skip,fokus retail dan akses partner privat di luar cakupan
+Bot Telegram interaktif untuk cek omzet stok transaksi dan tutup shift,integrations,must,no,yes,tambahan khusus user via Supabase Edge Function
+Approval Void dan Refund dari kasir ke owner via tombol inline Telegram,integrations,must,no,yes,tambahan khusus user via Supabase Edge Function
+Notifikasi otomatis transaksi Midtrans lunas dan stok menipis ke Telegram,integrations,must,no,yes,tambahan khusus user via Supabase Edge Function
+Konfigurasi brand dan aset dapat diubah langsung di repository GitHub,github,must,no,yes,tambahan khusus user
+Auto-update tampilan dan aset dari GitHub tanpa hapus data dan cache lokal,android,must,no,yes,tambahan khusus user
+Popup wajib update APK Android dengan link download dari GitHub Releases,android,must,no,yes,tambahan khusus user

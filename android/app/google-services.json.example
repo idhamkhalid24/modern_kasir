@@ -1,0 +1,24 @@
+{
+  "_catatan": "GANTI file ini dan simpan sebagai android/app/google-services.json dari Firebase Console -> Project Settings -> Your Apps -> Android App (com.tokopos.retail)",
+  "project_info": {
+    "project_number": "000000000000",
+    "project_id": "your-firebase-project-id",
+    "storage_bucket": "your-firebase-project-id.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:000000000000:android:0000000000000000",
+        "android_client_info": {
+          "package_name": "com.tokopos.retail"
+        }
+      },
+      "api_key": [
+        {
+          "current_key": "AIzaSy-GANTI-DENGAN-KEY-FIREBASE-ANDA"
+        }
+      ]
+    }
+  ],
+  "configuration_version": "1"
+}
