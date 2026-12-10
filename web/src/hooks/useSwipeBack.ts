@@ -25,6 +25,36 @@ export function popScreenHistory(historyStack: AppScreen[]): {
   };
 }
 
+export interface DrawerNavigationPlan {
+  nextStack: AppScreen[];
+  nextMenuOpen: boolean;
+  historyAction: "none" | "push_screen" | "replace_drawer_with_screen" | "pop_drawer";
+}
+
+/** Hitung transisi stack halaman dan browser history saat memilih menu (termasuk ketika drawer terbuka). */
+export function resolveDrawerMenuNavigate(params: {
+  historyStack: AppScreen[];
+  nextScreen: AppScreen;
+  menuOpen: boolean;
+  historyOverlayIsDrawer: boolean;
+}): DrawerNavigationPlan {
+  const { historyStack, nextScreen, menuOpen, historyOverlayIsDrawer } = params;
+  const currentScreen = historyStack[historyStack.length - 1] || "pos";
+  if (nextScreen === currentScreen) {
+    return {
+      nextStack: historyStack,
+      nextMenuOpen: false,
+      historyAction: menuOpen && historyOverlayIsDrawer ? "pop_drawer" : "none",
+    };
+  }
+  return {
+    nextStack: pushScreenHistory(historyStack, nextScreen),
+    nextMenuOpen: false,
+    historyAction:
+      menuOpen && historyOverlayIsDrawer ? "replace_drawer_with_screen" : "push_screen",
+  };
+}
+
 interface SwipeBackOptions {
   enabled: boolean;
   edgeThresholdPx?: number;
@@ -43,6 +73,7 @@ export function useSwipeBack({
     y: 0,
     active: false,
   });
+  const pullPxRef = useRef(0);
   const [pullPx, setPullPx] = useState(0);
 
   const onTouchStart = useCallback(
@@ -58,6 +89,7 @@ export function useSwipeBack({
         return;
       }
       startRef.current = { x: touch.clientX, y: touch.clientY, active: true };
+      pullPxRef.current = 0;
       setPullPx(0);
     },
     [enabled, edgeThresholdPx],
@@ -71,32 +103,41 @@ export function useSwipeBack({
 
     if (dy > 48 && dx < 32) {
       startRef.current.active = false;
+      pullPxRef.current = 0;
       setPullPx(0);
       return;
     }
 
     if (dx > 10) {
-      setPullPx(Math.min(120, dx));
-    } else {
+      const clamped = Math.min(120, dx);
+      pullPxRef.current = clamped;
+      setPullPx(clamped);
+    } else if (pullPxRef.current !== 0) {
+      pullPxRef.current = 0;
       setPullPx(0);
     }
   }, []);
 
   const onTouchEnd = useCallback(() => {
     if (!startRef.current.active) {
-      setPullPx(0);
+      if (pullPxRef.current !== 0) {
+        pullPxRef.current = 0;
+        setPullPx(0);
+      }
       return;
     }
-    const triggered = pullPx >= triggerDistancePx;
+    const triggered = pullPxRef.current >= triggerDistancePx;
     startRef.current.active = false;
+    pullPxRef.current = 0;
     setPullPx(0);
     if (triggered) {
       onSwipeBack();
     }
-  }, [pullPx, triggerDistancePx, onSwipeBack]);
+  }, [triggerDistancePx, onSwipeBack]);
 
   const onTouchCancel = useCallback(() => {
     startRef.current.active = false;
+    pullPxRef.current = 0;
     setPullPx(0);
   }, []);
 

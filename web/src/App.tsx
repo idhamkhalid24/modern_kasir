@@ -3,7 +3,11 @@ import { ArrowLeft } from "lucide-react";
 import { ForceUpdateBanner } from "./components/ForceUpdateBanner";
 import { LayoutShell } from "./components/LayoutShell";
 import { PosProvider, usePos } from "./context/PosContext";
-import { popScreenHistory, pushScreenHistory, useSwipeBack } from "./hooks/useSwipeBack";
+import {
+  popScreenHistory,
+  resolveDrawerMenuNavigate,
+  useSwipeBack,
+} from "./hooks/useSwipeBack";
 import { CrmPage } from "./pages/CrmPage";
 import { EmployeesPage } from "./pages/EmployeesPage";
 import { InventoryPage } from "./pages/InventoryPage";
@@ -19,8 +23,11 @@ import { canAccessScreen, getDefaultScreenForRole } from "./utils/roles";
 function AppContent() {
   const { currentUser } = usePos();
   const [screenHistory, setScreenHistory] = useState<AppScreen[]>(["pos"]);
+  const screenHistoryRef = useRef<AppScreen[]>(["pos"]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mobileMenuOpenRef = useRef(false);
+  // Hitungan popstate yang memang berasal dari pembersihan history drawer agar tidak mem-pop halaman
+  const suppressPopCountRef = useRef(0);
   const screen = screenHistory[screenHistory.length - 1] || "pos";
 
   useEffect(() => {
@@ -28,13 +35,20 @@ function AppContent() {
   }, [mobileMenuOpen]);
 
   useEffect(() => {
+    screenHistoryRef.current = screenHistory;
+  }, [screenHistory]);
+
+  useEffect(() => {
     if (!currentUser) {
+      screenHistoryRef.current = ["pos"];
       setScreenHistory(["pos"]);
+      mobileMenuOpenRef.current = false;
       setMobileMenuOpen(false);
       return;
     }
     if (!canAccessScreen(currentUser.role, screen)) {
       const fallback = getDefaultScreenForRole(currentUser.role);
+      screenHistoryRef.current = [fallback];
       setScreenHistory([fallback]);
       if (typeof window !== "undefined") {
         window.history.replaceState({ screen: fallback }, "");
@@ -44,43 +58,79 @@ function AppContent() {
 
   const handleMobileMenuChange = useCallback((open: boolean) => {
     if (open) {
-      if (!mobileMenuOpenRef.current && typeof window !== "undefined") {
+      if (
+        !mobileMenuOpenRef.current &&
+        typeof window !== "undefined" &&
+        window.history.state?.overlay !== "drawer"
+      ) {
         window.history.pushState({ overlay: "drawer" }, "");
       }
+      mobileMenuOpenRef.current = true;
       setMobileMenuOpen(true);
-    } else {
-      if (
-        mobileMenuOpenRef.current &&
-        typeof window !== "undefined" &&
-        window.history.state?.overlay === "drawer"
-      ) {
-        window.history.back();
-        return;
-      }
-      setMobileMenuOpen(false);
+      return;
+    }
+
+    const wasOpen = mobileMenuOpenRef.current;
+    mobileMenuOpenRef.current = false;
+    setMobileMenuOpen(false);
+    if (
+      wasOpen &&
+      typeof window !== "undefined" &&
+      window.history.state?.overlay === "drawer"
+    ) {
+      suppressPopCountRef.current += 1;
+      window.history.back();
     }
   }, []);
 
-  const navigateTo = useCallback((nextScreen: AppScreen) => {
-    setMobileMenuOpen(false);
-    setScreenHistory((prev) => {
-      if (prev[prev.length - 1] === nextScreen) return prev;
-      if (typeof window !== "undefined") {
-        window.history.pushState({ screen: nextScreen }, "");
+  const navigateTo = useCallback(
+    (nextScreen: AppScreen) => {
+      const historyOverlayIsDrawer =
+        typeof window !== "undefined" && window.history.state?.overlay === "drawer";
+      const plan = resolveDrawerMenuNavigate({
+        historyStack: screenHistoryRef.current,
+        nextScreen,
+        menuOpen: mobileMenuOpenRef.current,
+        historyOverlayIsDrawer,
+      });
+
+      mobileMenuOpenRef.current = plan.nextMenuOpen;
+      setMobileMenuOpen(plan.nextMenuOpen);
+      if (plan.nextStack !== screenHistoryRef.current) {
+        screenHistoryRef.current = plan.nextStack;
+        setScreenHistory(plan.nextStack);
       }
-      return pushScreenHistory(prev, nextScreen);
-    });
-  }, []);
+
+      if (typeof window === "undefined") return;
+      if (plan.historyAction === "replace_drawer_with_screen") {
+        // Ganti entry overlay drawer dengan layar tujuan agar tidak terjadi race window.history.back()
+        window.history.replaceState({ screen: nextScreen }, "");
+      } else if (plan.historyAction === "push_screen") {
+        window.history.pushState({ screen: nextScreen }, "");
+      } else if (plan.historyAction === "pop_drawer") {
+        suppressPopCountRef.current += 1;
+        window.history.back();
+      }
+    },
+    [],
+  );
 
   const popBackLocally = useCallback(() => {
-    setScreenHistory((prev) => popScreenHistory(prev).nextStack);
+    const popped = popScreenHistory(screenHistoryRef.current);
+    screenHistoryRef.current = popped.nextStack;
+    setScreenHistory(popped.nextStack);
   }, []);
 
   // Sinkronkan tombol Back / Gesture sistem Android dengan drawer & riwayat halaman SPA
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onPopState = () => {
+      if (suppressPopCountRef.current > 0) {
+        suppressPopCountRef.current -= 1;
+        return;
+      }
       if (mobileMenuOpenRef.current) {
+        mobileMenuOpenRef.current = false;
         setMobileMenuOpen(false);
         return;
       }

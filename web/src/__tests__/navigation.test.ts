@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { popScreenHistory, pushScreenHistory } from "../hooks/useSwipeBack";
+import {
+  popScreenHistory,
+  pushScreenHistory,
+  resolveDrawerMenuNavigate,
+} from "../hooks/useSwipeBack";
 import type { AppScreen } from "../types/pos";
 
 describe("Swipe Back Navigation Stack", () => {
@@ -25,5 +29,29 @@ describe("Swipe Back Navigation Stack", () => {
     const rootPop = popScreenHistory(secondPop.nextStack);
     expect(rootPop.targetScreen).toBeNull();
     expect(rootPop.nextStack).toEqual(["pos"]);
+  });
+
+  it("replaces drawer overlay instead of firing back when choosing a new screen from drawer", () => {
+    const plan = resolveDrawerMenuNavigate({
+      historyStack: ["pos", "transactions"],
+      nextScreen: "inventory",
+      menuOpen: true,
+      historyOverlayIsDrawer: true,
+    });
+    expect(plan.nextMenuOpen).toBe(false);
+    expect(plan.nextStack).toEqual(["pos", "transactions", "inventory"]);
+    expect(plan.historyAction).toBe("replace_drawer_with_screen");
+  });
+
+  it("pops drawer cleanly without changing stack when tapping active screen inside drawer", () => {
+    const plan = resolveDrawerMenuNavigate({
+      historyStack: ["pos", "transactions"],
+      nextScreen: "transactions",
+      menuOpen: true,
+      historyOverlayIsDrawer: true,
+    });
+    expect(plan.nextMenuOpen).toBe(false);
+    expect(plan.nextStack).toEqual(["pos", "transactions"]);
+    expect(plan.historyAction).toBe("pop_drawer");
   });
 });

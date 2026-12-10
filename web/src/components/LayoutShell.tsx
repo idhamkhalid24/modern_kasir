@@ -88,10 +88,18 @@ export function LayoutShell({
   };
 
   // Gesture geser kanan untuk menutup drawer menu dari sebelah kanan layar
-  const drawerTouchRef = useRef<{ x: number; y: number; active: boolean }>({
+  const drawerTouchRef = useRef<{
+    x: number;
+    y: number;
+    active: boolean;
+    locked: boolean;
+    dragX: number;
+  }>({
     x: 0,
     y: 0,
     active: false,
+    locked: false,
+    dragX: 0,
   });
   const [drawerDragX, setDrawerDragX] = useState(0);
 
@@ -340,32 +348,49 @@ export function LayoutShell({
                 x: e.touches[0].clientX,
                 y: e.touches[0].clientY,
                 active: true,
+                locked: false,
+                dragX: 0,
               };
-              setDrawerDragX(0);
             }}
             onTouchMove={(e) => {
               if (!drawerTouchRef.current.active || e.touches.length !== 1) return;
               const dx = e.touches[0].clientX - drawerTouchRef.current.x;
               const dy = Math.abs(e.touches[0].clientY - drawerTouchRef.current.y);
-              if (dy > 48 && dx < 24) {
-                drawerTouchRef.current.active = false;
-                setDrawerDragX(0);
-                return;
+              if (!drawerTouchRef.current.locked) {
+                if (dy > 14 && dy >= dx) {
+                  drawerTouchRef.current.active = false;
+                  return;
+                }
+                if (dx > 14 && dx > dy * 1.2) {
+                  drawerTouchRef.current.locked = true;
+                } else {
+                  return;
+                }
               }
-              if (dx > 0) {
-                setDrawerDragX(Math.min(280, dx));
-              }
+              const clamped = Math.max(0, Math.min(280, dx));
+              drawerTouchRef.current.dragX = clamped;
+              setDrawerDragX(clamped);
             }}
             onTouchEnd={() => {
-              if (drawerDragX >= 55) {
+              const finalDragX = drawerTouchRef.current.dragX;
+              drawerTouchRef.current.active = false;
+              drawerTouchRef.current.locked = false;
+              drawerTouchRef.current.dragX = 0;
+              if (finalDragX !== 0) {
+                setDrawerDragX(0);
+              }
+              if (finalDragX >= 55) {
                 setMobileMenuOpen(false);
               }
-              drawerTouchRef.current.active = false;
-              setDrawerDragX(0);
             }}
             onTouchCancel={() => {
+              const hadDrag = drawerTouchRef.current.dragX !== 0;
               drawerTouchRef.current.active = false;
-              setDrawerDragX(0);
+              drawerTouchRef.current.locked = false;
+              drawerTouchRef.current.dragX = 0;
+              if (hadDrag) {
+                setDrawerDragX(0);
+              }
             }}
             style={{
               transform: drawerDragX > 0 ? `translateX(${drawerDragX}px)` : undefined,
@@ -412,7 +437,9 @@ export function LayoutShell({
                     type="button"
                     onClick={() => {
                       onNavigate(item.id);
-                      setMobileMenuOpen(false);
+                      if (!onMobileMenuChange) {
+                        setInternalMenuOpen(false);
+                      }
                     }}
                     className={`flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium ${
                       active ? "bg-accent text-on-accent" : "text-text hover:bg-bg"
