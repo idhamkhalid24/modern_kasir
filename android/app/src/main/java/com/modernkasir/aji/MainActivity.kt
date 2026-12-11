@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.ViewGroup
+import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -117,6 +118,7 @@ class MainActivity : AppCompatActivity() {
         settings.allowFileAccess = true
         settings.allowContentAccess = true
         settings.mediaPlaybackRequiresUserGesture = false
+        settings.setGeolocationEnabled(true)
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.cacheMode = WebSettings.LOAD_DEFAULT
 
@@ -156,6 +158,18 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String?,
+                callback: GeolocationPermissions.Callback?
+            ) {
+                if (PermissionHelper.hasLocationPermission(this@MainActivity)) {
+                    callback?.invoke(origin, true, false)
+                } else {
+                    PermissionHelper.requestMissingPermissions(this@MainActivity)
+                    callback?.invoke(origin, false, false)
+                }
+            }
+
             override fun onPermissionRequest(request: PermissionRequest?) {
                 request?.let {
                     if (PermissionHelper.hasCameraPermission(this@MainActivity)) {

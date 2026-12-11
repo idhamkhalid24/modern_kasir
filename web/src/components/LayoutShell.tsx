@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { usePos } from "../context/PosContext";
 import type { AppScreen } from "../types/pos";
-import { canAccessScreen, ROLE_LABELS } from "../utils/roles";
+import { canAccessScreen, isAdminRole, ROLE_LABELS } from "../utils/roles";
 
 interface NavItem {
   id: AppScreen;
@@ -71,6 +71,8 @@ export function LayoutShell({
     offlineQueueCount,
     syncOfflineQueue,
     activeShift,
+    transactionGate,
+    attendanceUnlockRequests,
     updateState,
     applyWebOtaUpdate,
     toasts,
@@ -106,6 +108,18 @@ export function LayoutShell({
   const visibleNavItems = NAV_ITEMS.filter((item) =>
     canAccessScreen(currentUser?.role, item.id),
   );
+  const pendingUnlockCount = isAdminRole(currentUser?.role)
+    ? attendanceUnlockRequests.filter((r) => r.status === "pending").length
+    : 0;
+  const gateBadge = !isAdminRole(currentUser?.role)
+    ? transactionGate.allowed
+      ? { label: "Terbuka", cls: "bg-emerald-50 text-success" }
+      : transactionGate.reason === "closed_today"
+        ? { label: "Closing", cls: "bg-amber-100 text-warning" }
+        : { label: "Terkunci", cls: "bg-red-50 text-danger" }
+    : transactionGate.closingStatus.isClosed
+      ? { label: "Closing", cls: "bg-amber-100 text-warning" }
+      : null;
 
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-bg lg:flex-row">
@@ -158,7 +172,12 @@ export function LayoutShell({
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className="flex-1 text-left">{item.label}</span>
+                {item.id === "employees" && pendingUnlockCount > 0 && (
+                  <span className="rounded-pill bg-danger px-1.5 py-0.5 text-[10px] font-bold text-white">
+                    {pendingUnlockCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -178,7 +197,7 @@ export function LayoutShell({
               <button
                 type="button"
                 onClick={lockOperatorScreen}
-                title="Ganti Kasir (PIN)"
+                title="Ganti Shift / Kasir (PIN)"
                 className="rounded-md p-1.5 text-text-muted hover:bg-surface hover:text-accent"
               >
                 <KeyRound className="h-4 w-4" />
@@ -196,7 +215,7 @@ export function LayoutShell({
           <div className="flex items-center justify-between text-[11px] text-text-muted">
             <span>{isDemoMode ? "Mode Demo Lokal" : "Cloud Supabase"}</span>
             <span className="font-mono">
-              {activeShift ? "Shift Buka" : "Shift Tutup"}
+              {gateBadge ? gateBadge.label : activeShift ? "Shift Buka" : "Siap"}
             </span>
           </div>
         </div>
@@ -246,6 +265,20 @@ export function LayoutShell({
           </div>
 
           <div className="flex items-center gap-2">
+            {gateBadge && (
+              <span className={`rounded-pill px-2 py-0.5 text-[11px] font-bold ${gateBadge.cls}`}>
+                {gateBadge.label}
+              </span>
+            )}
+            {pendingUnlockCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigate("employees")}
+                className="rounded-pill bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-warning"
+              >
+                {pendingUnlockCount} Buka Fitur
+              </button>
+            )}
             {updateState.hasWebUpdate && (
               <button
                 type="button"
@@ -446,7 +479,12 @@ export function LayoutShell({
                     }`}
                   >
                     <Icon className="h-4 w-4" />
-                    <span>{item.label}</span>
+                    <span className="flex-1 text-left">{item.label}</span>
+                    {item.id === "employees" && pendingUnlockCount > 0 && (
+                      <span className="rounded-pill bg-danger px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        {pendingUnlockCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}

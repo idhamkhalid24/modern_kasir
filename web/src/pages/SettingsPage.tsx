@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   GitBranch,
+  MapPin,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -17,6 +18,7 @@ import { usePos } from "../context/PosContext";
 import type { PricingMode } from "../types/pos";
 import { DEFAULT_ACTION_PIN, isAdminRole } from "../utils/roles";
 import {
+  getDeviceGpsCoordinates,
   listBluetoothPrinters,
   openExternalApkDownload,
   printEscPosThermal,
@@ -76,6 +78,9 @@ export function SettingsPage() {
   const [pricingMode, setPricingMode] = useState<PricingMode>(activeOutlet.pricingMode);
   const [actionPin, setActionPin] = useState(activeOutlet.actionPin || DEFAULT_ACTION_PIN);
   const [showActionPin, setShowActionPin] = useState(false);
+  const [officeLat, setOfficeLat] = useState(String(activeOutlet.officeLat));
+  const [officeLng, setOfficeLng] = useState(String(activeOutlet.officeLng));
+  const [attendanceRadiusM, setAttendanceRadiusM] = useState(String(activeOutlet.attendanceRadiusM));
 
   useEffect(() => {
     setOutletName(activeOutlet.name);
@@ -87,6 +92,9 @@ export function SettingsPage() {
     setTaxRatePct(String(activeOutlet.taxRateBps / 100));
     setPricingMode(activeOutlet.pricingMode);
     setActionPin(activeOutlet.actionPin || DEFAULT_ACTION_PIN);
+    setOfficeLat(String(activeOutlet.officeLat));
+    setOfficeLng(String(activeOutlet.officeLng));
+    setAttendanceRadiusM(String(activeOutlet.attendanceRadiusM));
   }, [activeOutlet]);
 
   const [printers, setPrinters] = useState<BluetoothPrinterDevice[]>(() => listBluetoothPrinters());
@@ -110,6 +118,13 @@ export function SettingsPage() {
       notify("warning", "PIN keamanan minimal 3 karakter/angka");
       return;
     }
+    const parsedLat = Number(officeLat);
+    const parsedLng = Number(officeLng);
+    const parsedRadius = Math.max(20, Math.round(Number(attendanceRadiusM) || 200));
+    if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
+      notify("warning", "Koordinat titik absen harus berupa angka yang valid");
+      return;
+    }
     if (!(await confirmActionPin("Simpan perubahan pengaturan toko"))) return;
     await updateOutlet({
       name: outletName,
@@ -121,6 +136,9 @@ export function SettingsPage() {
       taxRateBps: Math.max(0, Math.round(Number(taxRatePct || 0) * 100)),
       pricingMode,
       actionPin: trimmedPin,
+      officeLat: parsedLat,
+      officeLng: parsedLng,
+      attendanceRadiusM: parsedRadius,
     });
   };
 
@@ -446,6 +464,67 @@ export function SettingsPage() {
             </div>
             <p className="mt-1 text-[11px] text-text-muted">
               Wajib dimasukkan setiap kali Admin atau Karyawan mengubah atau menghapus data.
+            </p>
+          </div>
+          <div className="space-y-2 rounded-md border border-border bg-bg/60 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-text">
+                <MapPin className="h-3.5 w-3.5 text-accent" />
+                <span>Titik Koordinat &amp; Radius Absensi Staff</span>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await getDeviceGpsCoordinates();
+                  if (typeof res.lat === "number" && typeof res.lng === "number") {
+                    setOfficeLat(res.lat.toFixed(6));
+                    setOfficeLng(res.lng.toFixed(6));
+                    notify("success", `Titik GPS diambil: ${res.lat.toFixed(6)}, ${res.lng.toFixed(6)}`);
+                  } else {
+                    notify("warning", res.label);
+                  }
+                }}
+                className="rounded-md border border-border bg-surface px-2 py-1 text-[11px] font-semibold text-accent hover:border-accent"
+              >
+                Pakai Lokasi Sekarang
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="mb-1 block text-[11px] text-text-muted">Latitude</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={officeLat}
+                  onChange={(e) => setOfficeLat(e.target.value)}
+                  className="w-full rounded-md border border-border bg-surface px-2 py-1.5 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-text-muted">Longitude</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={officeLng}
+                  onChange={(e) => setOfficeLng(e.target.value)}
+                  className="w-full rounded-md border border-border bg-surface px-2 py-1.5 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-text-muted">Radius (meter)</label>
+                <input
+                  type="number"
+                  min={20}
+                  max={5000}
+                  value={attendanceRadiusM}
+                  onChange={(e) => setAttendanceRadiusM(e.target.value)}
+                  className="w-full rounded-md border border-border bg-surface px-2 py-1.5 font-mono text-xs"
+                />
+              </div>
+            </div>
+            <p className="text-[11px] text-text-muted">
+              Default mengikuti titik kantor <span className="font-mono">-6.786168, 106.780918</span> (radius{" "}
+              <span className="font-mono">200m</span>).
             </p>
           </div>
           <button

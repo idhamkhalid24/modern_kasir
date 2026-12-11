@@ -143,18 +143,29 @@ export async function getDeviceGpsCoordinates(): Promise<{
   }
 
   if (typeof navigator !== "undefined" && "geolocation" in navigator) {
-    return new Promise((resolve) => {
-      navigator.geolocation.getCurrentPosition(
-        (pos) =>
-          resolve({
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-            label: `${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`,
-          }),
-        () => resolve({ label: "Lokasi tidak diizinkan / GPS mati" }),
-        { enableHighAccuracy: true, timeout: 6000 },
-      );
-    });
+    const readPosition = (highAccuracy: boolean, timeout: number, maximumAge: number) =>
+      new Promise<{ lat?: number; lng?: number; label: string }>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(
+          (pos) =>
+            resolve({
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              label: `${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}`,
+            }),
+          (err) => reject(err),
+          { enableHighAccuracy: highAccuracy, timeout, maximumAge },
+        );
+      });
+
+    try {
+      return await readPosition(true, 8000, 0);
+    } catch {
+      try {
+        return await readPosition(false, 15000, 30000);
+      } catch {
+        return { label: "Lokasi tidak diizinkan / GPS mati" };
+      }
+    }
   }
 
   return { label: "GPS tidak tersedia" };

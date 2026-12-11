@@ -35,11 +35,13 @@ import {
 } from "../services/supabaseClient";
 import type {
   AttendanceRecord,
+  AttendanceUnlockRequest,
   BrandConfig,
   CartItem,
   CashMovement,
   Category,
   Customer,
+  DailyClosing,
   Employee,
   HoldOrder,
   Outlet,
@@ -54,6 +56,16 @@ import type {
   Transaction,
   VoidRequest,
 } from "../types/pos";
+import {
+  DEFAULT_ATTENDANCE_RADIUS_METERS,
+  DEFAULT_OFFICE_LOC,
+  getLocalDateKey,
+  getMissedAttendanceLock,
+  getTransactionGateStatus,
+  normalizeEmployeeKey,
+  validateAttendanceLocation,
+  type TransactionGateResult,
+} from "../utils/attendancePolicy";
 import {
   buildCartLine,
   calculateBaseStockDeduction,
@@ -212,6 +224,9 @@ interface PosContextValue {
   savePromo: (p: Omit<Promo, "id" | "outletId"> & { id?: string }) => void;
 
   attendances: AttendanceRecord[];
+  attendanceUnlockRequests: AttendanceUnlockRequest[];
+  dailyClosings: DailyClosing[];
+  transactionGate: TransactionGateResult;
   clockAttendance: (input: {
     clockType: "in" | "out";
     photoDataUrl?: string;
@@ -219,7 +234,25 @@ interface PosContextValue {
     longitude?: number;
     locationLabel: string;
     note: string;
+  }) => Promise<{ ok: boolean; message: string; distanceMeters?: number | null }>;
+  adminSaveManualAttendance: (input: {
+    id?: string;
+    employeeId: string;
+    dateKey: string;
+    timeStr: string;
+    clockType?: "in" | "out";
+    note?: string;
   }) => Promise<void>;
+  adminDeleteAttendance: (attendanceId: string) => Promise<void>;
+  requestAttendanceUnlock: (reason: string) => Promise<{ ok: boolean; message: string }>;
+  reviewAttendanceUnlock: (requestId: string, decision: "approved" | "rejected") => Promise<void>;
+  deleteAttendanceUnlock: (requestId: string) => Promise<void>;
+  closeTransactionsToday: (input: {
+    scope: "global" | "user";
+    targetEmployeeId?: string;
+    note?: string;
+  }) => Promise<{ ok: boolean; message: string }>;
+  cancelClosingToday: (input: { closingId: string; targetEmployee?: Employee | null }) => Promise<void>;
 
   keepScreenOn: boolean;
   toggleKeepScreenOn: (enabled: boolean) => void;
@@ -233,6 +266,13 @@ interface PosContextValue {
 
 const PosContext = createContext<PosContextValue | null>(null);
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function resolveValidProfileUuid(candidateId: string | undefined, employees: Employee[]): string | null {
+  if (!candidateId || !UUID_REGEX.test(candidateId)) return null;
+  return employees.some((e) => e.id === candidateId) ? candidateId : null;
+}
+
 function mapOutletRow(
   o: Record<string, unknown>,
   fallbackPricingMode: PricingMode = "negotiable",
@@ -242,6 +282,9 @@ function mapOutletRow(
   const pricingMode: PricingMode =
     rawMode === "fixed" || rawMode === "negotiable" ? rawMode : fallbackPricingMode;
   const rawPin = typeof o.action_pin === "string" ? o.action_pin.trim() : "";
+  const latNum = Number(o.office_lat);
+  const lngNum = Number(o.office_lng);
+  const radiusNum = Number(o.attendance_radius_m);
   return {
     id: String(o.id),
     name: String(o.name || "Toko Utama"),
@@ -255,6 +298,12 @@ function mapOutletRow(
     telegramChatId: String(o.telegram_chat_id || ""),
     pricingMode,
     actionPin: rawPin || fallbackActionPin || DEFAULT_ACTION_PIN,
+    officeLat: Number.isFinite(latNum) && o.office_lat !== null && o.office_lat !== undefined ? latNum : DEFAULT_OFFICE_LOC.lat,
+    officeLng: Number.isFinite(lngNum) && o.office_lng !== null && o.office_lng !== undefined ? lngNum : DEFAULT_OFFICE_LOC.lng,
+    attendanceRadiusM:
+      Number.isFinite(radiusNum) && radiusNum > 0
+        ? radiusNum
+        : DEFAULT_ATTENDANCE_RADIUS_METERS,
   };
 }
 
@@ -307,8 +356,13 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const [offlineQueue, setOfflineQueue] = useState<Transaction[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovement[]>(DEMO_STOCK_MOVEMENTS);
   const [attendances, setAttendances] = useState<AttendanceRecord[]>(DEMO_ATTENDANCES);
+  const [attendanceUnlockRequests, setAttendanceUnlockRequests] = useState<
+    AttendanceUnlockRequest[]
+  >([]);
+  const [dailyClosings, setDailyClosings] = useState<DailyClosing[]>([]);
   const [voidRequests, setVoidRequests] = useState<VoidRequest[]>(DEMO_VOID_REQUESTS);
   const [keepScreenOnState, setKeepScreenOnState] = useState<boolean>(true);
+  const lastOperatorIdRef = useRef<string | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const hydratedRef = useRef(false);
   const [isHydrated, setIsHydrated] = useState(false);
@@ -373,6 +427,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         savedPromos,
         savedVoids,
         savedAttendances,
+        savedUnlockRequests,
+        savedClosings,
         savedEmployees,
         savedOutletModes,
         savedOutletPins,
@@ -392,6 +448,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         idbGet<Promo[]>("promos", DEMO_PROMOS),
         idbGet<VoidRequest[]>("voidRequests", DEMO_VOID_REQUESTS),
         idbGet<AttendanceRecord[]>("attendances", DEMO_ATTENDANCES),
+        idbGet<AttendanceUnlockRequest[]>("attendanceUnlockRequests", []),
+        idbGet<DailyClosing[]>("dailyClosings", []),
         idbGet<Employee[]>("employees", DEMO_EMPLOYEES),
         idbGet<Record<string, PricingMode>>("outletPricingModes", {}),
         idbGet<Record<string, string>>("outletActionPins", {}),
@@ -407,6 +465,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         })),
       );
       setRuntimeOverrides(savedOverrides);
+      if (savedUser) lastOperatorIdRef.current = savedUser.id;
       setCurrentUser(savedUser);
       setProducts(savedProducts);
       setTransactions(savedTxs);
@@ -421,6 +480,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       setPromos(savedPromos);
       setVoidRequests(savedVoids);
       setAttendances(savedAttendances);
+      setAttendanceUnlockRequests(savedUnlockRequests);
+      setDailyClosings(savedClosings);
       setEmployees(savedEmployees);
       hydratedRef.current = true;
       setIsHydrated(true);
@@ -483,6 +544,14 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     if (!hydratedRef.current) return;
     idbSet("attendances", attendances);
   }, [attendances]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("attendanceUnlockRequests", attendanceUnlockRequests);
+  }, [attendanceUnlockRequests]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("dailyClosings", dailyClosings);
+  }, [dailyClosings]);
   useEffect(() => {
     if (!hydratedRef.current) return;
     idbSet("employees", employees);
@@ -561,6 +630,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         return query;
       };
 
+      const attSinceIso = new Date(Date.now() - 7 * 86400000).toISOString();
+
       const [
         outletRes,
         catsRes,
@@ -573,6 +644,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         shiftRes,
         profRes,
         attRes,
+        unlockRes,
+        closingRes,
       ] = await Promise.all([
         wanted.has("outlets")
           ? supabase.from("outlets").select("*").eq("id", outletId).maybeSingle()
@@ -614,9 +687,26 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
               .from("attendances")
               .select("*")
               .eq("outlet_id", outletId)
+              .gte("created_at", attSinceIso)
               .order("created_at", { ascending: false })
-              .limit(20)
+              .limit(150)
           : Promise.resolve({ data: null }),
+        wanted.has("unlockRequests")
+          ? supabase
+              .from("attendance_unlock_requests")
+              .select("*")
+              .eq("outlet_id", outletId)
+              .order("created_at", { ascending: false })
+              .limit(60)
+          : Promise.resolve({ data: null, error: null }),
+        wanted.has("closings")
+          ? supabase
+              .from("daily_closings")
+              .select("*")
+              .eq("outlet_id", outletId)
+              .order("date_key", { ascending: false })
+              .limit(60)
+          : Promise.resolve({ data: null, error: null }),
       ]);
 
       if (outletRes.data) {
@@ -805,6 +895,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         setAttendances(
           attRes.data.map((a) => ({
             id: a.id,
+            employeeId: a.employee_id || undefined,
             employeeName: a.employee_name,
             clockType: a.clock_type,
             photoDataUrl: a.photo_url || undefined,
@@ -814,6 +905,49 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             note: a.note || "",
             createdAt: a.created_at,
           })),
+        );
+      }
+      if (unlockRes.data) {
+        setAttendanceUnlockRequests(
+          unlockRes.data.map((r) => {
+            const row = r as Record<string, unknown>;
+            return {
+              id: String(row.id),
+              outletId: String(row.outlet_id),
+              employeeId: row.employee_id ? String(row.employee_id) : undefined,
+              employeeName: String(row.employee_name || ""),
+              missedDate: String(row.missed_date || ""),
+              targetDate: String(row.target_date || ""),
+              reason: String(row.reason || ""),
+              status: (row.status as AttendanceUnlockRequest["status"]) || "pending",
+              reviewedBy: row.reviewed_by ? String(row.reviewed_by) : undefined,
+              reviewedAt: row.reviewed_at ? String(row.reviewed_at) : undefined,
+              createdAt: String(row.created_at || new Date().toISOString()),
+            };
+          }),
+        );
+      }
+      if (closingRes.data) {
+        setDailyClosings(
+          closingRes.data.map((c) => {
+            const row = c as Record<string, unknown>;
+            const canceledRaw = Array.isArray(row.canceled_employee_ids)
+              ? row.canceled_employee_ids
+              : [];
+            return {
+              id: String(row.id),
+              outletId: String(row.outlet_id),
+              dateKey: String(row.date_key || ""),
+              scope: row.scope === "user" ? "user" : "global",
+              targetEmployeeId: row.target_employee_id ? String(row.target_employee_id) : undefined,
+              targetEmployeeName: String(row.target_employee_name || ""),
+              isClosed: Boolean(row.is_closed),
+              canceledEmployeeIds: canceledRaw.map((x) => String(x)),
+              closedByName: String(row.closed_by_name || "Admin"),
+              note: String(row.note || ""),
+              closedAt: String(row.closed_at || new Date().toISOString()),
+            };
+          }),
         );
       }
     },
@@ -1040,6 +1174,17 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       .on("postgres_changes", { event: "*", schema: "public", table: "profiles", filter }, () =>
         scheduleSync("profiles"),
       )
+      .on("postgres_changes", { event: "*", schema: "public", table: "attendances", filter }, () =>
+        scheduleSync("attendances"),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "attendance_unlock_requests", filter },
+        () => scheduleSync("unlockRequests"),
+      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "daily_closings", filter }, () =>
+        scheduleSync("closings"),
+      )
       .on(
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "outlets", filter: `id=eq.${activeOutlet.id}` },
@@ -1143,6 +1288,13 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     (pin: string): boolean => {
       const found = employees.find((e) => e.isActive && e.pinCode === pin.trim());
       if (!found) return false;
+      if (lastOperatorIdRef.current && lastOperatorIdRef.current !== found.id) {
+        setCart([]);
+        setSelectedCustomerId(null);
+        setSelectedPromoId(null);
+        setManualDiscountIdr(0);
+      }
+      lastOperatorIdRef.current = found.id;
       setCurrentUser(found);
       notify("success", `Selamat datang, ${found.fullName}`);
       return true;
@@ -1153,6 +1305,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const loginDemoUser = useCallback(
     (role: Employee["role"] = "owner") => {
       const found = employees.find((e) => e.role === role) || employees[0];
+      lastOperatorIdRef.current = found.id;
       setCurrentUser(found);
       notify("info", `Masuk sebagai ${found.fullName} (Mode Demo Lokal)`);
     },
@@ -1176,6 +1329,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: "Akun karyawan ini sedang dinonaktifkan oleh Owner." };
       }
       setSupabaseUserId(data.user.id);
+      lastOperatorIdRef.current = res.profile.id;
       setCurrentUser(res.profile);
       notify("success", `Login berhasil sebagai ${res.profile.fullName} (${res.profile.role})`);
       return { ok: true };
@@ -1204,6 +1358,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: res.error || "Gagal membuat outlet toko di Supabase" };
       }
       setSupabaseUserId(data.user.id);
+      lastOperatorIdRef.current = res.profile.id;
       setCurrentUser(res.profile);
       notify("success", "Akun & Toko Supabase berhasil dibuat!");
       return { ok: true };
@@ -1221,6 +1376,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         await supabase.auth.signOut({ scope: "local" });
       }
     } finally {
+      lastOperatorIdRef.current = null;
       setSupabaseUserId(null);
       setCurrentUser(null);
     }
@@ -1231,6 +1387,18 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       const nextPricingMode = patch.pricingMode ?? activeOutlet.pricingMode;
       const nextActionPin =
         (patch.actionPin ?? activeOutlet.actionPin).trim() || DEFAULT_ACTION_PIN;
+      const nextOfficeLat =
+        patch.officeLat !== undefined && Number.isFinite(patch.officeLat)
+          ? patch.officeLat
+          : activeOutlet.officeLat;
+      const nextOfficeLng =
+        patch.officeLng !== undefined && Number.isFinite(patch.officeLng)
+          ? patch.officeLng
+          : activeOutlet.officeLng;
+      const nextRadiusM =
+        patch.attendanceRadiusM !== undefined && Number.isFinite(patch.attendanceRadiusM)
+          ? Math.max(20, Math.round(patch.attendanceRadiusM))
+          : activeOutlet.attendanceRadiusM;
 
       if (patch.pricingMode) {
         const nextModes = { ...outletPricingModesRef.current, [activeOutlet.id]: patch.pricingMode };
@@ -1246,7 +1414,15 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       setOutlets((prev) =>
         prev.map((o) =>
           o.id === activeOutlet.id
-            ? { ...o, ...patch, pricingMode: nextPricingMode, actionPin: nextActionPin }
+            ? {
+                ...o,
+                ...patch,
+                pricingMode: nextPricingMode,
+                actionPin: nextActionPin,
+                officeLat: nextOfficeLat,
+                officeLng: nextOfficeLng,
+                attendanceRadiusM: nextRadiusM,
+              }
             : o,
         ),
       );
@@ -1265,21 +1441,29 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           receipt_footer: patch.receiptFooter ?? activeOutlet.receiptFooter,
           telegram_chat_id: patch.telegramChatId ?? activeOutlet.telegramChatId,
         };
+        const optionalFields: Array<[string, unknown]> = [
+          ["pricing_mode", nextPricingMode],
+          ["action_pin", nextActionPin],
+          ["office_lat", nextOfficeLat],
+          ["office_lng", nextOfficeLng],
+          ["attendance_radius_m", nextRadiusM],
+        ];
         const { error } = await supabase
           .from("outlets")
           .update({
             ...basePayload,
-            pricing_mode: nextPricingMode,
-            action_pin: nextActionPin,
+            ...Object.fromEntries(optionalFields),
           })
           .eq("id", activeOutlet.id);
 
         if (error) {
           const msg = error.message || "";
-          if (msg.includes("pricing_mode") || msg.includes("action_pin")) {
+          const missingAny = optionalFields.some(([col]) => msg.includes(col));
+          if (missingAny) {
             const partialPayload: Record<string, unknown> = { ...basePayload };
-            if (!msg.includes("pricing_mode")) partialPayload.pricing_mode = nextPricingMode;
-            if (!msg.includes("action_pin")) partialPayload.action_pin = nextActionPin;
+            for (const [col, val] of optionalFields) {
+              if (!msg.includes(col)) partialPayload[col] = val;
+            }
             const retry = await supabase
               .from("outlets")
               .update(partialPayload)
@@ -1729,13 +1913,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const pushTransactionToSupabase = useCallback(
     async (tx: Transaction): Promise<{ ok: boolean; lowStocks: Array<{ name: string; stock_qty: number; min_stock: number }> }> => {
       if (!supabase || !supabaseUserId) return { ok: false, lowStocks: [] };
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      const safeCashierId =
-        tx.cashierId &&
-        uuidRegex.test(tx.cashierId) &&
-        employees.some((e) => e.id === tx.cashierId)
-          ? tx.cashierId
-          : null;
+      const safeCashierId = resolveValidProfileUuid(tx.cashierId, employees);
       const { data, error } = await supabase.rpc("process_pos_checkout", {
         p_outlet_id: tx.outletId,
         p_shift_id: tx.shiftId || null,
@@ -1817,6 +1995,17 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     }
   }, [isOnline, supabase, supabaseUserId, offlineQueue.length, syncOfflineQueue]);
 
+  const transactionGate = useMemo(
+    () =>
+      getTransactionGateStatus({
+        user: currentUser,
+        attendances,
+        unlockRequests: attendanceUnlockRequests,
+        closings: dailyClosings,
+      }),
+    [currentUser, attendances, attendanceUnlockRequests, dailyClosings],
+  );
+
   // Checkout Cart (Tunai, Transfer, Split, Midtrans QRIS/Snap)
   const checkoutCart = useCallback(
     async (input: {
@@ -1826,6 +2015,9 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       midtransType?: "qris" | "snap";
       negotiatedSubtotalIdr?: number;
     }) => {
+      if (!transactionGate.allowed) {
+        return { ok: false, error: transactionGate.message };
+      }
       if (cart.length === 0) {
         return { ok: false, error: "Keranjang belanja masih kosong" };
       }
@@ -2066,6 +2258,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       supabaseUserId,
       isOnline,
       pushTransactionToSupabase,
+      transactionGate,
     ],
   );
 
@@ -2627,21 +2820,83 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       locationLabel: string;
       note: string;
     }) => {
+      if (!currentUser) {
+        return { ok: false, message: "Silakan login terlebih dahulu." };
+      }
+
+      const todayKey = getLocalDateKey();
+      const validEmpUuid = resolveValidProfileUuid(currentUser.id, employees);
+      let finalLocationLabel = input.locationLabel;
+      let distanceMeters: number | null = null;
+
+      if (input.clockType === "in") {
+        const currentGate = getTransactionGateStatus({
+          user: currentUser,
+          attendances,
+          unlockRequests: attendanceUnlockRequests,
+          closings: dailyClosings,
+        });
+        if (currentGate.clockInToday) {
+          const msg = "Anda sudah melakukan Absen Masuk hari ini.";
+          notify("info", msg);
+          return { ok: false, message: msg };
+        }
+
+        const missedLock = getMissedAttendanceLock({
+          user: currentUser,
+          attendances,
+          unlockRequests: attendanceUnlockRequests,
+        });
+        if (missedLock) {
+          const msg = `Absen terkunci karena tidak ada absen ${missedLock.missedDate}. Minta buka fitur ke Admin dulu.`;
+          notify("danger", msg);
+          return { ok: false, message: msg };
+        }
+
+        const locCheck = validateAttendanceLocation({
+          lat: input.latitude,
+          lng: input.longitude,
+          officeLat: activeOutlet.officeLat,
+          officeLng: activeOutlet.officeLng,
+          radiusMeters: activeOutlet.attendanceRadiusM,
+        });
+        distanceMeters = locCheck.distanceMeters;
+        if (!locCheck.ok) {
+          notify("danger", locCheck.message);
+          return { ok: false, message: locCheck.message, distanceMeters };
+        }
+        finalLocationLabel = locCheck.message;
+      } else if (typeof input.latitude === "number" && typeof input.longitude === "number") {
+        const locCheck = validateAttendanceLocation({
+          lat: input.latitude,
+          lng: input.longitude,
+          officeLat: activeOutlet.officeLat,
+          officeLng: activeOutlet.officeLng,
+          radiusMeters: activeOutlet.attendanceRadiusM,
+        });
+        distanceMeters = locCheck.distanceMeters;
+        finalLocationLabel = locCheck.message;
+      }
+
       const rec: AttendanceRecord = {
         id: generateUuid(),
-        employeeName: currentUser?.fullName || "Karyawan",
+        employeeId: currentUser.id,
+        employeeName: currentUser.fullName || "Karyawan",
         clockType: input.clockType,
         photoDataUrl: input.photoDataUrl,
         latitude: input.latitude,
         longitude: input.longitude,
-        locationLabel: input.locationLabel,
-        note: input.note,
+        locationLabel: finalLocationLabel,
+        note: input.note || (input.clockType === "in" ? `Absen masuk ${todayKey}` : ""),
         createdAt: new Date().toISOString(),
       };
       setAttendances((prev) => [rec, ...prev]);
+
       if (supabase && supabaseUserId) {
-        await supabase.from("attendances").insert({
+        const { error } = await supabase.from("attendances").insert({
+          id: rec.id,
           outlet_id: activeOutlet.id,
+          employee_id: validEmpUuid,
           employee_name: rec.employeeName,
           clock_type: rec.clockType,
           photo_url: rec.photoDataUrl || "",
@@ -2650,10 +2905,361 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           location_label: rec.locationLabel,
           note: rec.note,
         });
+        if (error) {
+          notify("warning", `Absen tersimpan lokal (sinkron cloud tertunda: ${error.message})`);
+          return { ok: true, message: "Absen tercatat lokal", distanceMeters };
+        }
       }
-      notify("success", `Absen ${input.clockType === "in" ? "Masuk" : "Pulang"} tercatat`);
+
+      const okMsg =
+        input.clockType === "in"
+          ? `Absen Masuk berhasil (${finalLocationLabel})`
+          : "Absen Pulang tercatat";
+      notify("success", okMsg);
+      return { ok: true, message: okMsg, distanceMeters };
+    },
+    [
+      currentUser,
+      employees,
+      attendances,
+      attendanceUnlockRequests,
+      dailyClosings,
+      activeOutlet.id,
+      activeOutlet.officeLat,
+      activeOutlet.officeLng,
+      activeOutlet.attendanceRadiusM,
+      supabase,
+      supabaseUserId,
+      notify,
+    ],
+  );
+
+  const adminSaveManualAttendance = useCallback(
+    async (input: {
+      id?: string;
+      employeeId: string;
+      dateKey: string;
+      timeStr: string;
+      clockType?: "in" | "out";
+      note?: string;
+    }) => {
+      const targetEmp = employees.find((e) => e.id === input.employeeId);
+      if (!targetEmp) {
+        notify("warning", "Karyawan tidak ditemukan");
+        return;
+      }
+      const createdDate = new Date(`${input.dateKey}T${input.timeStr || "08:00"}:00`);
+      const createdAt = Number.isNaN(createdDate.getTime())
+        ? new Date().toISOString()
+        : createdDate.toISOString();
+      const id = input.id || generateUuid();
+      const rec: AttendanceRecord = {
+        id,
+        employeeId: targetEmp.id,
+        employeeName: targetEmp.fullName,
+        clockType: input.clockType || "in",
+        locationLabel: "Manual Admin",
+        note: input.note?.trim() || "Input manual Admin",
+        createdAt,
+      };
+
+      setAttendances((prev) => {
+        const exists = prev.some((a) => a.id === id);
+        return exists ? prev.map((a) => (a.id === id ? rec : a)) : [rec, ...prev];
+      });
+
+      if (supabase && supabaseUserId) {
+        const { error } = await supabase.from("attendances").upsert({
+          id,
+          outlet_id: activeOutlet.id,
+          employee_id: resolveValidProfileUuid(targetEmp.id, employees),
+          employee_name: rec.employeeName,
+          clock_type: rec.clockType,
+          photo_url: "",
+          latitude: null,
+          longitude: null,
+          location_label: rec.locationLabel,
+          note: rec.note,
+          created_at: rec.createdAt,
+        });
+        if (error) {
+          notify("danger", `Gagal simpan absen manual ke cloud: ${error.message}`);
+          return;
+        }
+      }
+      notify("success", `Absen manual ${targetEmp.fullName} tersimpan`);
+    },
+    [employees, supabase, supabaseUserId, activeOutlet.id, notify],
+  );
+
+  const adminDeleteAttendance = useCallback(
+    async (attendanceId: string) => {
+      setAttendances((prev) => prev.filter((a) => a.id !== attendanceId));
+      if (supabase && supabaseUserId) {
+        const { error } = await supabase
+          .from("attendances")
+          .delete()
+          .eq("id", attendanceId)
+          .eq("outlet_id", activeOutlet.id);
+        if (error) {
+          notify("warning", `Terhapus lokal (cloud: ${error.message})`);
+          return;
+        }
+      }
+      notify("info", "Data absen dihapus");
+    },
+    [supabase, supabaseUserId, activeOutlet.id, notify],
+  );
+
+  const requestAttendanceUnlock = useCallback(
+    async (reason: string): Promise<{ ok: boolean; message: string }> => {
+      if (!currentUser) {
+        return { ok: false, message: "Silakan login terlebih dahulu." };
+      }
+      const lock = getMissedAttendanceLock({
+        user: currentUser,
+        attendances,
+        unlockRequests: attendanceUnlockRequests,
+      });
+      if (!lock) {
+        return { ok: false, message: "Akses kerja sudah terbuka." };
+      }
+      if (lock.pendingRequest) {
+        return { ok: false, message: "Permintaan buka fitur sudah dikirim dan masih menunggu Admin." };
+      }
+      const cleanReason = reason.trim();
+      if (cleanReason.length < 5) {
+        return { ok: false, message: "Alasan wajib diisi minimal 5 karakter." };
+      }
+
+      const req: AttendanceUnlockRequest = {
+        id: generateUuid(),
+        outletId: activeOutlet.id,
+        employeeId: currentUser.id,
+        employeeName: currentUser.fullName,
+        missedDate: lock.missedDate,
+        targetDate: lock.targetDate,
+        reason: cleanReason,
+        status: "pending",
+        createdAt: new Date().toISOString(),
+      };
+      setAttendanceUnlockRequests((prev) => [req, ...prev]);
+
+      if (supabase && supabaseUserId) {
+        const { error } = await supabase.from("attendance_unlock_requests").insert({
+          id: req.id,
+          outlet_id: activeOutlet.id,
+          employee_id: resolveValidProfileUuid(currentUser.id, employees),
+          employee_name: req.employeeName,
+          missed_date: req.missedDate,
+          target_date: req.targetDate,
+          reason: req.reason,
+          status: "pending",
+        });
+        if (error) {
+          notify(
+            "warning",
+            "Permintaan tercatat di perangkat ini. Jalankan SQL migrasi terbaru di Supabase agar Admin menerima request secara realtime.",
+          );
+          return { ok: true, message: "Permintaan tersimpan lokal" };
+        }
+      }
+
+      notify("success", "Permintaan buka fitur terkirim ke Admin");
+      return { ok: true, message: "Permintaan buka fitur terkirim ke Admin" };
+    },
+    [
+      currentUser,
+      attendances,
+      attendanceUnlockRequests,
+      activeOutlet.id,
+      supabase,
+      supabaseUserId,
+      employees,
+      notify,
+    ],
+  );
+
+  const reviewAttendanceUnlock = useCallback(
+    async (requestId: string, decision: "approved" | "rejected") => {
+      const reviewerName = currentUser?.fullName || "Admin";
+      const reviewedAt = new Date().toISOString();
+      setAttendanceUnlockRequests((prev) =>
+        prev.map((r) =>
+          r.id === requestId ? { ...r, status: decision, reviewedBy: reviewerName, reviewedAt } : r,
+        ),
+      );
+
+      if (supabase && supabaseUserId) {
+        const { error } = await supabase
+          .from("attendance_unlock_requests")
+          .update({
+            status: decision,
+            reviewed_by: reviewerName,
+            reviewed_at: reviewedAt,
+          })
+          .eq("id", requestId)
+          .eq("outlet_id", activeOutlet.id);
+        if (error) {
+          notify("danger", `Gagal update status di Supabase: ${error.message}`);
+          return;
+        }
+      }
+      notify(
+        decision === "approved" ? "success" : "info",
+        decision === "approved" ? "Akses absen & transaksi staf dibuka" : "Permintaan ditolak",
+      );
     },
     [currentUser?.fullName, supabase, supabaseUserId, activeOutlet.id, notify],
+  );
+
+  const deleteAttendanceUnlock = useCallback(
+    async (requestId: string) => {
+      setAttendanceUnlockRequests((prev) => prev.filter((r) => r.id !== requestId));
+      if (supabase && supabaseUserId) {
+        await supabase
+          .from("attendance_unlock_requests")
+          .delete()
+          .eq("id", requestId)
+          .eq("outlet_id", activeOutlet.id);
+      }
+      notify("info", "Riwayat permintaan buka fitur dihapus");
+    },
+    [supabase, supabaseUserId, activeOutlet.id, notify],
+  );
+
+  const closeTransactionsToday = useCallback(
+    async (input: {
+      scope: "global" | "user";
+      targetEmployeeId?: string;
+      note?: string;
+    }): Promise<{ ok: boolean; message: string }> => {
+      const todayKey = getLocalDateKey();
+      const targetEmp =
+        input.scope === "user" && input.targetEmployeeId
+          ? employees.find((e) => e.id === input.targetEmployeeId) || null
+          : null;
+      if (input.scope === "user" && !targetEmp) {
+        return { ok: false, message: "Pilih staf yang akan di-closing terlebih dahulu." };
+      }
+
+      const duplicate = dailyClosings.find(
+        (c) =>
+          c.isClosed &&
+          c.dateKey === todayKey &&
+          c.scope === input.scope &&
+          (input.scope === "global" ||
+            c.targetEmployeeId === targetEmp?.id ||
+            normalizeEmployeeKey(c.targetEmployeeName) === normalizeEmployeeKey(targetEmp?.fullName)),
+      );
+      if (duplicate) {
+        return {
+          ok: false,
+          message:
+            input.scope === "global"
+              ? "Closing global hari ini sudah aktif."
+              : `${targetEmp?.fullName} sudah closing hari ini.`,
+        };
+      }
+
+      const rec: DailyClosing = {
+        id: generateUuid(),
+        outletId: activeOutlet.id,
+        dateKey: todayKey,
+        scope: input.scope,
+        targetEmployeeId: targetEmp?.id,
+        targetEmployeeName: targetEmp?.fullName || "",
+        isClosed: true,
+        canceledEmployeeIds: [],
+        closedByName: currentUser?.fullName || "Admin",
+        note: input.note?.trim() || "",
+        closedAt: new Date().toISOString(),
+      };
+      setDailyClosings((prev) => [rec, ...prev]);
+
+      if (supabase && supabaseUserId) {
+        const { error } = await supabase.from("daily_closings").insert({
+          id: rec.id,
+          outlet_id: activeOutlet.id,
+          date_key: rec.dateKey,
+          scope: rec.scope,
+          target_employee_id:
+            input.scope === "user" ? resolveValidProfileUuid(targetEmp?.id, employees) : null,
+          target_employee_name: rec.targetEmployeeName,
+          is_closed: true,
+          canceled_employee_ids: [],
+          closed_by_name: rec.closedByName,
+          note: rec.note,
+          closed_at: rec.closedAt,
+        });
+        if (error) {
+          notify(
+            "warning",
+            "Closing tersimpan lokal. Jalankan SQL migrasi terbaru di Supabase agar sinkron ke semua HP kasir.",
+          );
+          return { ok: true, message: "Closing tersimpan lokal" };
+        }
+      }
+
+      const okMsg =
+        input.scope === "global"
+          ? "Transaksi toko (Global) ditutup hari ini"
+          : `Transaksi ${targetEmp?.fullName} ditutup hari ini`;
+      notify("success", okMsg);
+      return { ok: true, message: okMsg };
+    },
+    [employees, dailyClosings, activeOutlet.id, currentUser?.fullName, supabase, supabaseUserId, notify],
+  );
+
+  const cancelClosingToday = useCallback(
+    async (input: { closingId: string; targetEmployee?: Employee | null }) => {
+      const existing = dailyClosings.find((c) => c.id === input.closingId);
+      if (!existing) return;
+
+      if (existing.scope === "global" && input.targetEmployee) {
+        const emp = input.targetEmployee;
+        const tokens = [emp.id, normalizeEmployeeKey(emp.fullName)].filter(Boolean);
+        const nextCanceled = Array.from(new Set([...existing.canceledEmployeeIds, ...tokens]));
+        setDailyClosings((prev) =>
+          prev.map((c) =>
+            c.id === existing.id ? { ...c, canceledEmployeeIds: nextCanceled } : c,
+          ),
+        );
+        if (supabase && supabaseUserId) {
+          await supabase
+            .from("daily_closings")
+            .update({
+              canceled_employee_ids: nextCanceled,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", existing.id)
+            .eq("outlet_id", activeOutlet.id);
+        }
+        notify("info", `Closing dibatalkan khusus untuk ${emp.fullName}`);
+        return;
+      }
+
+      setDailyClosings((prev) =>
+        prev.map((c) => (c.id === existing.id ? { ...c, isClosed: false } : c)),
+      );
+      if (supabase && supabaseUserId) {
+        await supabase
+          .from("daily_closings")
+          .update({
+            is_closed: false,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", existing.id)
+          .eq("outlet_id", activeOutlet.id);
+      }
+      notify(
+        "info",
+        existing.scope === "global"
+          ? "Closing Global dibatalkan — kasir bisa transaksi lagi"
+          : `Closing ${existing.targetEmployeeName} dibatalkan`,
+      );
+    },
+    [dailyClosings, supabase, supabaseUserId, activeOutlet.id, notify],
   );
 
   const sendTestNotification = useCallback(async () => {
@@ -2748,7 +3354,17 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         saveCustomer,
         savePromo,
         attendances,
+        attendanceUnlockRequests,
+        dailyClosings,
+        transactionGate,
         clockAttendance,
+        adminSaveManualAttendance,
+        adminDeleteAttendance,
+        requestAttendanceUnlock,
+        reviewAttendanceUnlock,
+        deleteAttendanceUnlock,
+        closeTransactionsToday,
+        cancelClosingToday,
         keepScreenOn: keepScreenOnState,
         toggleKeepScreenOn: setKeepScreenOnState,
         sendTestNotification,

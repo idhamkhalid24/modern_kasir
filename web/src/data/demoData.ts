@@ -26,6 +26,9 @@ export const DEMO_OUTLETS: Outlet[] = [
     telegramChatId: "",
     pricingMode: "negotiable",
     actionPin: "123",
+    officeLat: -6.786168,
+    officeLng: 106.780918,
+    attendanceRadiusM: 200,
   },
   {
     id: "outlet-demo-2",
@@ -40,6 +43,9 @@ export const DEMO_OUTLETS: Outlet[] = [
     telegramChatId: "",
     pricingMode: "negotiable",
     actionPin: "123",
+    officeLat: -6.786168,
+    officeLng: 106.780918,
+    attendanceRadiusM: 200,
   },
 ];
 

@@ -1,23 +1,41 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Barcode,
   Camera,
   Check,
-  Clock,
+  KeyRound,
   Layers,
+  Lock,
+  LogOut,
+  MapPin,
   Minus,
   PauseCircle,
   Plus,
+  RefreshCw,
   Search,
+  Send,
   ShoppingBag,
   Star,
   Tag,
   Trash2,
+  Unlock,
   User,
   Wallet,
   X,
 } from "lucide-react";
 import { usePos } from "../context/PosContext";
+import { getDeviceGpsCoordinates } from "../services/androidBridge";
+import type { PaymentEntry, PaymentMethod, Product, Transaction } from "../types/pos";
+import {
+  formatDateKeyId,
+  validateAttendanceLocation,
+} from "../utils/attendancePolicy";
+import {
+  computeNegotiatedCheckoutAmounts,
+  formatQty,
+  formatRupiah,
+  sortProductsByBestSeller,
+} from "../utils/pricing";
 
 const BarcodeScannerModal = lazy(() =>
   import("../components/BarcodeScannerModal").then((m) => ({ default: m.BarcodeScannerModal })),
@@ -28,17 +46,11 @@ const MidtransModal = lazy(() =>
 const ReceiptModal = lazy(() =>
   import("../components/ReceiptModal").then((m) => ({ default: m.ReceiptModal })),
 );
-import type { PaymentEntry, PaymentMethod, Product, Transaction } from "../types/pos";
-import {
-  computeNegotiatedCheckoutAmounts,
-  formatQty,
-  formatRupiah,
-  sortProductsByBestSeller,
-} from "../utils/pricing";
 
 export function PosPage() {
   const {
     activeOutlet,
+    currentUser,
     categories,
     products,
     transactions,
@@ -60,10 +72,12 @@ export function PosPage() {
     setSelectedPromoId,
     manualDiscountIdr,
     setManualDiscountIdr,
-    activeShift,
-    openShift,
     checkoutCart,
-    confirmActionPin,
+    transactionGate,
+    clockAttendance,
+    requestAttendanceUnlock,
+    lockOperatorScreen,
+    logout,
     notify,
   } = usePos();
 
@@ -76,8 +90,14 @@ export function PosPage() {
   const [payModalOpen, setPayModalOpen] = useState(false);
   const isNegotiableMode = activeOutlet.pricingMode === "negotiable";
 
-  const [openingCashInput, setOpeningCashInput] = useState("300000");
-  const [shiftModalOpen, setShiftModalOpen] = useState(false);
+  const [gpsChecking, setGpsChecking] = useState(false);
+  const [gpsCoords, setGpsCoords] = useState<{ lat?: number; lng?: number; label: string }>({
+    label: "Belum dicek",
+  });
+  const [clockingIn, setClockingIn] = useState(false);
+  const [unlockModalOpen, setUnlockModalOpen] = useState(false);
+  const [unlockReason, setUnlockReason] = useState("");
+  const [sendingUnlock, setSendingUnlock] = useState(false);
 
   const [receiptTx, setReceiptTx] = useState<Transaction | null>(null);
   const [midtransState, setMidtransState] = useState<{
@@ -190,12 +210,12 @@ export function PosPage() {
   };
 
   const openPaymentModal = () => {
-    if (cart.length === 0) {
-      notify("warning", "Tambahkan produk terlebih dahulu");
+    if (!transactionGate.allowed) {
+      notify("warning", transactionGate.message);
       return;
     }
-    if (!activeShift) {
-      setShiftModalOpen(true);
+    if (cart.length === 0) {
+      notify("warning", "Tambahkan produk terlebih dahulu");
       return;
     }
     preparePaymentModal();
@@ -568,6 +588,288 @@ export function PosPage() {
       </div>
     </div>
   );
+
+  const refreshGpsForGate = useCallback(async () => {
+    setGpsChecking(true);
+    const res = await getDeviceGpsCoordinates();
+    setGpsCoords(res);
+    setGpsChecking(false);
+    return res;
+  }, []);
+
+  useEffect(() => {
+    if (
+      !transactionGate.allowed &&
+      (transactionGate.reason === "needs_clock_in" ||
+        transactionGate.reason === "missed_previous_day") &&
+      gpsCoords.lat === undefined
+    ) {
+      void refreshGpsForGate();
+    }
+  }, [transactionGate.allowed, transactionGate.reason, gpsCoords.lat, refreshGpsForGate]);
+
+  const gateLocStatus = validateAttendanceLocation({
+    lat: gpsCoords.lat,
+    lng: gpsCoords.lng,
+    officeLat: activeOutlet.officeLat,
+    officeLng: activeOutlet.officeLng,
+    radiusMeters: activeOutlet.attendanceRadiusM,
+  });
+
+  const handleQuickClockIn = async () => {
+    if (clockingIn) return;
+    setClockingIn(true);
+    try {
+      let currentGps = gpsCoords;
+      if (typeof currentGps.lat !== "number" || typeof currentGps.lng !== "number") {
+        currentGps = await refreshGpsForGate();
+      }
+      await clockAttendance({
+        clockType: "in",
+        latitude: currentGps.lat,
+        longitude: currentGps.lng,
+        locationLabel: currentGps.label,
+        note: "Absen masuk kasir",
+      });
+    } finally {
+      setClockingIn(false);
+    }
+  };
+
+  const handleOpenUnlockModal = () => {
+    const missedDate = transactionGate.missedLock?.missedDate || "";
+    setUnlockReason(
+      missedDate
+        ? `Saya tidak absen ${formatDateKeyId(missedDate)} (libur) dan ingin mulai kerja hari ini`
+        : "Saya ingin membuka akses absen hari ini",
+    );
+    setUnlockModalOpen(true);
+  };
+
+  const handleSubmitUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (sendingUnlock) return;
+    setSendingUnlock(true);
+    const res = await requestAttendanceUnlock(unlockReason);
+    setSendingUnlock(false);
+    if (res.ok) {
+      setUnlockModalOpen(false);
+    } else {
+      notify("warning", res.message);
+    }
+  };
+
+  if (!transactionGate.allowed && transactionGate.reason === "closed_today") {
+    const closing = transactionGate.closingStatus.closing;
+    return (
+      <div className="flex h-full items-center justify-center p-4">
+        <div className="w-full max-w-md space-y-4 rounded-lg border border-amber-300 bg-surface p-6 text-center shadow-card">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-100 text-warning">
+            <Lock className="h-7 w-7" />
+          </div>
+          <div>
+            <h2 className="text-lg font-bold text-text">Transaksi Sudah Closing Hari Ini</h2>
+            <p className="mt-1 text-xs leading-relaxed text-text-muted">
+              Akses kasir ditutup oleh <b>{closing?.closedByName || "Admin"}</b>
+              {closing?.closedAt
+                ? ` pada ${new Date(closing.closedAt).toLocaleTimeString("id-ID", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })} WIB`
+                : ""}
+              . Hubungi Admin bila perlu membuka transaksi kembali.
+            </p>
+          </div>
+          {closing?.note && (
+            <div className="rounded-md bg-bg px-3 py-2 text-xs text-text-muted">
+              Catatan: {closing.note}
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              onClick={lockOperatorScreen}
+              className="flex items-center justify-center gap-1.5 rounded-md border border-border bg-bg py-2.5 text-xs font-semibold text-text hover:border-accent"
+            >
+              <KeyRound className="h-4 w-4 text-accent" />
+              <span>Ganti Shift (PIN)</span>
+            </button>
+            <button
+              type="button"
+              onClick={logout}
+              className="flex items-center justify-center gap-1.5 rounded-md border border-red-200 bg-red-50 py-2.5 text-xs font-semibold text-danger"
+            >
+              <LogOut className="h-4 w-4" />
+              <span>Keluar Akun</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (
+    !transactionGate.allowed &&
+    (transactionGate.reason === "needs_clock_in" ||
+      transactionGate.reason === "missed_previous_day")
+  ) {
+    const missedLock = transactionGate.missedLock;
+    const pendingUnlock = missedLock?.pendingRequest;
+
+    return (
+      <div className="flex h-full items-center justify-center overflow-y-auto p-4">
+        <div className="w-full max-w-md space-y-4 rounded-lg border border-border bg-surface p-6 text-center shadow-card">
+          <div>
+            <div className="text-lg font-bold text-text">Halo, {currentUser?.fullName || "Staf"}!</div>
+            <p className="mt-1 text-xs leading-relaxed text-text-muted">
+              Silakan lakukan <b>Absen Masuk</b> dalam radius{" "}
+              <span className="font-mono font-semibold text-text">
+                {activeOutlet.attendanceRadiusM}m
+              </span>{" "}
+              untuk membuka transaksi kasir hari ini.
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-bg px-3 py-2 text-left text-xs">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 font-semibold text-text">
+                <MapPin className="h-3.5 w-3.5 shrink-0 text-accent" />
+                <span>
+                  {gpsChecking
+                    ? "Mengambil lokasi GPS..."
+                    : typeof gpsCoords.lat === "number"
+                      ? gateLocStatus.message
+                      : gpsCoords.label}
+                </span>
+              </div>
+              <div className="mt-0.5 truncate font-mono text-[10px] text-text-muted">
+                Titik toko: {activeOutlet.officeLat.toFixed(6)}, {activeOutlet.officeLng.toFixed(6)}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshGpsForGate()}
+              disabled={gpsChecking}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-accent hover:border-accent disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${gpsChecking ? "animate-spin" : ""}`} />
+              <span>Cek GPS</span>
+            </button>
+          </div>
+
+          {missedLock && (
+            <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-left">
+              <div className="flex items-start gap-2">
+                <Lock className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+                <div>
+                  <div className="text-xs font-bold text-amber-900">Akses Kerja Terkunci</div>
+                  <div className="mt-0.5 text-[11px] leading-snug text-amber-800">
+                    Tidak ada absen tanggal <b>{formatDateKeyId(missedLock.missedDate)}</b>{" "}
+                    (libur). Kirim permohonan ke Admin untuk membuka akses absen &amp; transaksi.
+                  </div>
+                </div>
+              </div>
+              {pendingUnlock ? (
+                <div className="rounded-md border border-amber-200 bg-surface px-3 py-2 text-[11px] text-amber-800">
+                  <b>Menunggu Admin Buka Fitur</b>
+                  <div className="mt-0.5 text-text-muted">Alasan: {pendingUnlock.reason}</div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleOpenUnlockModal}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-md bg-amber-600 py-2 text-xs font-bold text-white hover:bg-amber-700"
+                >
+                  <Unlock className="h-3.5 w-3.5" />
+                  <span>Minta Buka Fitur ke Admin</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={Boolean(missedLock) || clockingIn}
+            onClick={handleQuickClockIn}
+            className="flex w-full items-center justify-center gap-2 rounded-md bg-success py-3 text-sm font-bold text-white shadow-sm transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <MapPin className="h-4 w-4" />
+            <span>{clockingIn ? "Memeriksa Lokasi GPS..." : "Absen Masuk Sekarang"}</span>
+          </button>
+
+          <div className="grid grid-cols-2 gap-2 border-t border-border pt-3">
+            <button
+              type="button"
+              onClick={lockOperatorScreen}
+              className="flex items-center justify-center gap-1.5 rounded-md border border-border bg-bg py-2 text-xs font-semibold text-text hover:border-accent"
+            >
+              <KeyRound className="h-3.5 w-3.5 text-accent" />
+              <span>Ganti Shift (PIN)</span>
+            </button>
+            <button
+              type="button"
+              onClick={logout}
+              className="flex items-center justify-center gap-1.5 rounded-md border border-red-200 bg-red-50 py-2 text-xs font-semibold text-danger"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Keluar Akun</span>
+            </button>
+          </div>
+        </div>
+
+        {unlockModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <form
+              onSubmit={handleSubmitUnlock}
+              className="w-full max-w-md space-y-3 rounded-lg bg-surface p-5 shadow-pop"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-text">Minta Buka Fitur Kerja</h3>
+                <button
+                  type="button"
+                  onClick={() => setUnlockModalOpen(false)}
+                  className="rounded-md p-1 text-text-muted"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="text-xs text-text-muted">
+                Kemarin ({formatDateKeyId(missedLock?.missedDate || "")}) tidak tercatat absen.
+                Tuliskan alasan singkat agar Admin membuka akses absen hari ini.
+              </p>
+              <textarea
+                rows={3}
+                required
+                minLength={5}
+                maxLength={220}
+                value={unlockReason}
+                onChange={(e) => setUnlockReason(e.target.value)}
+                placeholder="Alasan (min. 5 karakter)..."
+                className="w-full rounded-md border border-border-input p-2.5 text-sm"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setUnlockModalOpen(false)}
+                  className="flex-1 rounded-md border border-border py-2.5 text-xs font-semibold text-text"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={sendingUnlock}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-accent py-2.5 text-xs font-bold text-on-accent disabled:opacity-50"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{sendingUnlock ? "Mengirim..." : "Kirim Permohonan"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full flex-col lg:flex-row">
@@ -1020,49 +1322,6 @@ export function PosPage() {
                   </button>
                 </div>
               ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Open Shift Quick Prompt */}
-      {shiftModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-sm rounded-lg bg-surface p-5 shadow-pop">
-            <div className="mb-2 flex items-center gap-2 font-bold text-text">
-              <Clock className="h-5 w-5 text-accent" />
-              <span>Buka Shift Kasir Dahulu</span>
-            </div>
-            <p className="mb-3 text-xs text-text-muted">
-              Masukkan modal uang awal di laci kasir sebelum menerima pembayaran.
-            </p>
-            <input
-              type="number"
-              min={0}
-              value={openingCashInput}
-              onChange={(e) => setOpeningCashInput(e.target.value)}
-              className="mb-4 w-full rounded-md border border-border-input px-3 py-2 font-mono text-base font-bold"
-            />
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!(await confirmActionPin("Buka shift kasir baru"))) return;
-                  await openShift(Math.max(0, Number(openingCashInput || 0)), "Buka shift dari POS");
-                  setShiftModalOpen(false);
-                  preparePaymentModal();
-                }}
-                className="flex-1 rounded-md bg-accent py-2.5 text-sm font-semibold text-on-accent"
-              >
-                Buka Shift & Lanjut Bayar
-              </button>
-              <button
-                type="button"
-                onClick={() => setShiftModalOpen(false)}
-                className="rounded-md border border-border px-3 py-2.5 text-sm"
-              >
-                Batal
-              </button>
             </div>
           </div>
         </div>

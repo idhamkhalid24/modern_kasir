@@ -47,6 +47,9 @@ export interface Outlet {
   telegramChatId: string;
   pricingMode: PricingMode;
   actionPin: string;
+  officeLat: number;
+  officeLng: number;
+  attendanceRadiusM: number;
 }
 
 export interface Employee {
@@ -252,6 +255,7 @@ export interface StockMovement {
 
 export interface AttendanceRecord {
   id: string;
+  employeeId?: string;
   employeeName: string;
   clockType: "in" | "out";
   photoDataUrl?: string;
@@ -260,6 +264,34 @@ export interface AttendanceRecord {
   locationLabel: string;
   note: string;
   createdAt: string;
+}
+
+export interface AttendanceUnlockRequest {
+  id: string;
+  outletId: string;
+  employeeId?: string;
+  employeeName: string;
+  missedDate: string;
+  targetDate: string;
+  reason: string;
+  status: "pending" | "approved" | "rejected";
+  reviewedBy?: string;
+  reviewedAt?: string;
+  createdAt: string;
+}
+
+export interface DailyClosing {
+  id: string;
+  outletId: string;
+  dateKey: string;
+  scope: "global" | "user";
+  targetEmployeeId?: string;
+  targetEmployeeName: string;
+  isClosed: boolean;
+  canceledEmployeeIds: string[];
+  closedByName: string;
+  note: string;
+  closedAt: string;
 }
 
 export interface VoidRequest {

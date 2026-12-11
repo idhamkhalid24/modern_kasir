@@ -1,24 +1,52 @@
-import React, { useRef, useState } from "react";
-import { Camera, CheckCircle2, KeyRound, MapPin, Plus, Shield, UserCheck } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Camera,
+  Check,
+  CheckCircle2,
+  KeyRound,
+  Lock,
+  MapPin,
+  Plus,
+  RefreshCw,
+  Send,
+  Shield,
+  Trash2,
+  Unlock,
+  UserCheck,
+  X,
+} from "lucide-react";
 import { usePos } from "../context/PosContext";
 import { getDeviceGpsCoordinates } from "../services/androidBridge";
 import type { UserRole } from "../types/pos";
+import {
+  formatDateKeyId,
+  getLocalDateKey,
+  validateAttendanceLocation,
+} from "../utils/attendancePolicy";
 import { isAdminRole, ROLE_LABELS } from "../utils/roles";
 
 export function EmployeesPage() {
   const {
+    activeOutlet,
     currentUser,
     employees,
     saveEmployee,
     createStaffAccount,
     attendances,
+    attendanceUnlockRequests,
+    transactionGate,
     clockAttendance,
+    adminSaveManualAttendance,
+    adminDeleteAttendance,
+    requestAttendanceUnlock,
+    reviewAttendanceUnlock,
+    deleteAttendanceUnlock,
     confirmActionPin,
     notify,
   } = usePos();
 
   const canManageStaff = isAdminRole(currentUser?.role);
-  const [activeTab, setActiveTab] = useState<"staff" | "attendance">(
+  const [activeTab, setActiveTab] = useState<"staff" | "attendance" | "unlock">(
     canManageStaff ? "staff" : "attendance",
   );
 
@@ -39,10 +67,30 @@ export function EmployeesPage() {
 
   const [photoPreview, setPhotoPreview] = useState<string>("");
   const [gpsLabel, setGpsLabel] = useState("Belum diambil");
+  const [gpsChecking, setGpsChecking] = useState(false);
   const [coords, setCoords] = useState<{ lat?: number; lng?: number }>({});
   const [attNote, setAttNote] = useState("");
+  const [clockBusy, setClockBusy] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [cameraActive, setCameraActive] = useState(false);
+
+  const [unlockReason, setUnlockReason] = useState("");
+  const [sendingUnlock, setSendingUnlock] = useState(false);
+
+  const todayDateKey = getLocalDateKey();
+  const [attDateFilter, setAttDateFilter] = useState(todayDateKey);
+  const [manualEmpId, setManualEmpId] = useState("");
+  const [manualDate, setManualDate] = useState(todayDateKey);
+  const [manualTime, setManualTime] = useState("08:00");
+  const [manualClockType, setManualClockType] = useState<"in" | "out">("in");
+  const [manualNote, setManualNote] = useState("");
+
+  useEffect(() => {
+    if (!manualEmpId && employees.length > 0) {
+      const firstStaff = employees.find((e) => !isAdminRole(e.role)) || employees[0];
+      if (firstStaff) setManualEmpId(firstStaff.id);
+    }
+  }, [employees, manualEmpId]);
 
   const startSelfieCamera = async () => {
     try {
@@ -75,32 +123,87 @@ export function EmployeesPage() {
   };
 
   const fetchGps = async () => {
+    setGpsChecking(true);
     const res = await getDeviceGpsCoordinates();
     setCoords({ lat: res.lat, lng: res.lng });
     setGpsLabel(res.label);
+    setGpsChecking(false);
+    return res;
   };
 
+  const gpsRadiusStatus = validateAttendanceLocation({
+    lat: coords.lat,
+    lng: coords.lng,
+    officeLat: activeOutlet.officeLat,
+    officeLng: activeOutlet.officeLng,
+    radiusMeters: activeOutlet.attendanceRadiusM,
+  });
+
   const handleClock = async (clockType: "in" | "out") => {
-    let lat = coords.lat;
-    let lng = coords.lng;
-    let label = gpsLabel;
-    if (!lat) {
-      const gps = await getDeviceGpsCoordinates();
-      lat = gps.lat;
-      lng = gps.lng;
-      label = gps.label;
-      setGpsLabel(label);
+    if (clockBusy) return;
+    setClockBusy(true);
+    try {
+      let lat = coords.lat;
+      let lng = coords.lng;
+      let label = gpsLabel;
+      if (typeof lat !== "number" || typeof lng !== "number") {
+        const gps = await fetchGps();
+        lat = gps.lat;
+        lng = gps.lng;
+        label = gps.label;
+      }
+      const res = await clockAttendance({
+        clockType,
+        photoDataUrl: photoPreview,
+        latitude: lat,
+        longitude: lng,
+        locationLabel: label,
+        note: attNote,
+      });
+      if (res.ok) {
+        setPhotoPreview("");
+        setAttNote("");
+      }
+    } finally {
+      setClockBusy(false);
     }
-    await clockAttendance({
-      clockType,
-      photoDataUrl: photoPreview,
-      latitude: lat,
-      longitude: lng,
-      locationLabel: label,
-      note: attNote,
+  };
+
+  const handleSendUnlockFromEmployees = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (sendingUnlock) return;
+    setSendingUnlock(true);
+    const fallbackReason = transactionGate.missedLock
+      ? `Saya tidak absen ${formatDateKeyId(transactionGate.missedLock.missedDate)} (libur) dan ingin mulai kerja hari ini`
+      : "Saya ingin membuka akses absen hari ini";
+    const res = await requestAttendanceUnlock(unlockReason.trim() || fallbackReason);
+    setSendingUnlock(false);
+    if (res.ok) {
+      setUnlockReason("");
+    } else {
+      notify("warning", res.message);
+    }
+  };
+
+  const handleManualAttendanceSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetEmp = employees.find((emp) => emp.id === manualEmpId);
+    if (!targetEmp) return;
+    if (
+      !(await confirmActionPin(
+        `Tambah absen ${manualClockType === "in" ? "Masuk" : "Pulang"} untuk ${targetEmp.fullName}`,
+      ))
+    ) {
+      return;
+    }
+    await adminSaveManualAttendance({
+      employeeId: targetEmp.id,
+      dateKey: manualDate,
+      timeStr: manualTime,
+      clockType: manualClockType,
+      note: manualNote,
     });
-    setPhotoPreview("");
-    setAttNote("");
+    setManualNote("");
   };
 
   const handleCreateStaff = async (e: React.FormEvent) => {
@@ -139,6 +242,20 @@ export function EmployeesPage() {
     setStaffPhone("");
   };
 
+  const pendingUnlockCount = useMemo(
+    () => attendanceUnlockRequests.filter((r) => r.status === "pending").length,
+    [attendanceUnlockRequests],
+  );
+
+  const filteredAttendances = useMemo(() => {
+    if (!canManageStaff) return attendances;
+    return attendances.filter((a) => {
+      const d = new Date(a.createdAt);
+      if (Number.isNaN(d.getTime())) return false;
+      return getLocalDateKey(d) === attDateFilter;
+    });
+  }, [attendances, canManageStaff, attDateFilter]);
+
   const tabToRender = canManageStaff ? activeTab : "attendance";
 
   return (
@@ -146,17 +263,17 @@ export function EmployeesPage() {
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-lg font-bold text-text">
-            {canManageStaff ? "Kelola Karyawan & Absensi" : "Absensi Karyawan"}
+            {canManageStaff ? "Kelola Karyawan, Absensi & Buka Fitur" : "Absensi Karyawan"}
           </h1>
           <p className="text-xs text-text-muted">
             {canManageStaff
-              ? "Tambahkan akun login HP karyawan sesuai jabatan (Kasir / Gudang / Manager) dalam 1 database."
-              : "Catat kehadiran masuk & pulang dengan kamera dan koordinat GPS."}
+              ? "Kelola akun staf, pantau/input absensi radius GPS, dan setujui permohonan buka fitur libur."
+              : `Absen masuk wajib dalam radius ${activeOutlet.attendanceRadiusM}m dari titik kantor.`}
           </p>
         </div>
 
         {canManageStaff && (
-          <div className="inline-flex rounded-md border border-border bg-surface p-1 text-xs font-semibold">
+          <div className="flex flex-wrap rounded-md border border-border bg-surface p-1 text-xs font-semibold">
             <button
               type="button"
               onClick={() => setActiveTab("staff")}
@@ -164,7 +281,7 @@ export function EmployeesPage() {
                 tabToRender === "staff" ? "bg-accent text-on-accent" : "text-text-muted"
               }`}
             >
-              1. Tambah &amp; Daftar Staf ({employees.length})
+              1. Staf ({employees.length})
             </button>
             <button
               type="button"
@@ -173,7 +290,21 @@ export function EmployeesPage() {
                 tabToRender === "attendance" ? "bg-accent text-on-accent" : "text-text-muted"
               }`}
             >
-              2. Absensi Foto + GPS
+              2. Absensi GPS
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("unlock")}
+              className={`inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 ${
+                tabToRender === "unlock" ? "bg-accent text-on-accent" : "text-text-muted"
+              }`}
+            >
+              <span>3. Buka Fitur</span>
+              {pendingUnlockCount > 0 && (
+                <span className="rounded-pill bg-danger px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  {pendingUnlockCount}
+                </span>
+              )}
             </button>
           </div>
         )}
@@ -356,105 +487,437 @@ export function EmployeesPage() {
         </div>
       )}
 
-      {/* Tab 2: Absensi Kamera & GPS */}
+      {/* Tab 2: Absensi GPS & Manual Admin */}
       {tabToRender === "attendance" && (
-        <div className="max-w-xl space-y-3 rounded-lg border border-border bg-surface p-5 shadow-card">
-          <div className="flex items-center gap-2 font-bold text-text">
-            <UserCheck className="h-5 w-5 text-accent" />
-            <span>Absensi ({currentUser?.fullName})</span>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={startSelfieCamera}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-bg px-3 py-2 text-xs font-semibold"
-            >
-              <Camera className="h-4 w-4 text-accent" />
-              <span>Buka Kamera Selfie</span>
-            </button>
-            <button
-              type="button"
-              onClick={fetchGps}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-bg px-3 py-2 text-xs font-semibold"
-            >
-              <MapPin className="h-4 w-4 text-accent" />
-              <span>Ambil Lokasi GPS</span>
-            </button>
-          </div>
-
-          {cameraActive && (
-            <div className="space-y-2">
-              <video ref={videoRef} className="h-44 w-full rounded-md bg-black object-cover" />
-              <button
-                type="button"
-                onClick={capturePhoto}
-                className="w-full rounded-md bg-accent py-2 text-xs font-bold text-on-accent"
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="space-y-3 rounded-lg border border-border bg-surface p-5 shadow-card">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-text">
+                <UserCheck className="h-5 w-5 text-accent" />
+                <span>Absensi ({currentUser?.fullName})</span>
+              </div>
+              <span
+                className={`rounded-pill px-2.5 py-0.5 text-[11px] font-bold ${
+                  transactionGate.clockInToday
+                    ? "bg-emerald-50 text-success"
+                    : transactionGate.missedLock
+                      ? "bg-red-50 text-danger"
+                      : "bg-amber-50 text-warning"
+                }`}
               >
-                Ambil Foto Selfie
-              </button>
+                {transactionGate.clockInToday
+                  ? `Masuk ${new Date(transactionGate.clockInToday.createdAt).toLocaleTimeString(
+                      "id-ID",
+                      { hour: "2-digit", minute: "2-digit" },
+                    )}`
+                  : transactionGate.missedLock
+                    ? "Terkunci"
+                    : "Belum Absen"}
+              </span>
             </div>
-          )}
 
-          {photoPreview && (
-            <img
-              src={photoPreview}
-              alt="Foto absensi"
-              className="h-32 w-40 rounded-md border border-border object-cover"
-            />
-          )}
-
-          <div className="rounded-md bg-bg px-3 py-2 text-xs text-text-muted">
-            Koordinat GPS: <span className="font-mono font-semibold text-text">{gpsLabel}</span>
-          </div>
-
-          <input
-            value={attNote}
-            onChange={(e) => setAttNote(e.target.value)}
-            placeholder="Catatan absensi (opsional)"
-            className="w-full rounded-md border border-border px-3 py-2 text-sm"
-          />
-
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => handleClock("in")}
-              className="rounded-md bg-success py-2.5 text-sm font-bold text-white"
-            >
-              Absen Masuk
-            </button>
-            <button
-              type="button"
-              onClick={() => handleClock("out")}
-              className="rounded-md bg-slate-700 py-2.5 text-sm font-bold text-white"
-            >
-              Absen Pulang
-            </button>
-          </div>
-
-          {attendances.length > 0 && (
-            <div className="space-y-2 border-t border-border pt-3">
-              <div className="text-xs font-bold uppercase text-text-muted">Log Absensi Terbaru</div>
-              {attendances.slice(0, 6).map((a) => (
-                <div
-                  key={a.id}
-                  className="flex items-center justify-between rounded-md bg-bg p-2.5 text-xs"
-                >
+            {transactionGate.missedLock && (
+              <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs">
+                <div className="flex items-start gap-2">
+                  <Lock className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
                   <div>
-                    <div className="font-semibold text-text">
-                      {a.employeeName} ({a.clockType === "in" ? "Masuk" : "Pulang"})
-                    </div>
-                    <div className="text-[11px] text-text-muted">
-                      {new Date(a.createdAt).toLocaleString("id-ID")} | {a.locationLabel}
+                    <div className="font-bold text-amber-900">Akses Absen Terkunci</div>
+                    <div className="text-amber-800">
+                      Tidak ada absen tanggal{" "}
+                      <b>{formatDateKeyId(transactionGate.missedLock.missedDate)}</b> (libur).
+                      Minta buka fitur ke Admin terlebih dahulu.
                     </div>
                   </div>
-                  {a.photoDataUrl && (
-                    <img
-                      src={a.photoDataUrl}
-                      alt="Selfie"
-                      className="h-9 w-9 rounded-sm object-cover"
+                </div>
+                {transactionGate.missedLock.pendingRequest ? (
+                  <div className="rounded-md border border-amber-200 bg-surface px-2.5 py-1.5 text-[11px] text-amber-800">
+                    Menunggu persetujuan Admin:{" "}
+                    <b>{transactionGate.missedLock.pendingRequest.reason}</b>
+                  </div>
+                ) : (
+                  <form onSubmit={handleSendUnlockFromEmployees} className="space-y-2">
+                    <input
+                      value={unlockReason}
+                      onChange={(e) => setUnlockReason(e.target.value)}
+                      placeholder={`Saya tidak absen ${formatDateKeyId(
+                        transactionGate.missedLock.missedDate,
+                      )} (libur) dan ingin masuk hari ini`}
+                      className="w-full rounded-md border border-border-input bg-surface px-2.5 py-1.5 text-xs"
                     />
-                  )}
+                    <button
+                      type="submit"
+                      disabled={sendingUnlock}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-amber-600 py-2 text-xs font-bold text-white"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>{sendingUnlock ? "Mengirim..." : "Minta Buka Fitur ke Admin"}</span>
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void fetchGps()}
+                disabled={gpsChecking}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-bg px-3 py-2 text-xs font-semibold text-accent hover:border-accent"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${gpsChecking ? "animate-spin" : ""}`} />
+                <span>{gpsChecking ? "Mengecek GPS..." : "Cek Lokasi GPS"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={startSelfieCamera}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-bg px-3 py-2 text-xs font-semibold"
+              >
+                <Camera className="h-4 w-4 text-accent" />
+                <span>Selfie (Opsional)</span>
+              </button>
+            </div>
+
+            {cameraActive && (
+              <div className="space-y-2">
+                <video ref={videoRef} className="h-44 w-full rounded-md bg-black object-cover" />
+                <button
+                  type="button"
+                  onClick={capturePhoto}
+                  className="w-full rounded-md bg-accent py-2 text-xs font-bold text-on-accent"
+                >
+                  Ambil Foto Selfie
+                </button>
+              </div>
+            )}
+
+            {photoPreview && (
+              <img
+                src={photoPreview}
+                alt="Foto absensi"
+                className="h-32 w-40 rounded-md border border-border object-cover"
+              />
+            )}
+
+            <div className="space-y-1 rounded-md bg-bg px-3 py-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-text-muted">Status Radius Kantor:</span>
+                <span
+                  className={`font-mono font-bold ${
+                    typeof coords.lat !== "number"
+                      ? "text-text-muted"
+                      : gpsRadiusStatus.ok
+                        ? "text-success"
+                        : "text-danger"
+                  }`}
+                >
+                  {typeof coords.lat === "number" ? gpsRadiusStatus.message : gpsLabel}
+                </span>
+              </div>
+              <div className="text-[10px] text-text-muted">
+                Titik kantor: <span className="font-mono">{activeOutlet.officeLat}, {activeOutlet.officeLng}</span> (maks{" "}
+                <span className="font-mono">{activeOutlet.attendanceRadiusM}m</span>)
+              </div>
+            </div>
+
+            <input
+              value={attNote}
+              onChange={(e) => setAttNote(e.target.value)}
+              placeholder="Catatan absensi (opsional)"
+              className="w-full rounded-md border border-border px-3 py-2 text-sm"
+            />
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={clockBusy || Boolean(transactionGate.missedLock)}
+                onClick={() => void handleClock("in")}
+                className="rounded-md bg-success py-2.5 text-sm font-bold text-white disabled:opacity-45"
+              >
+                {clockBusy ? "Memproses..." : "Absen Masuk"}
+              </button>
+              <button
+                type="button"
+                disabled={clockBusy}
+                onClick={() => void handleClock("out")}
+                className="rounded-md bg-slate-700 py-2.5 text-sm font-bold text-white disabled:opacity-45"
+              >
+                Absen Pulang
+              </button>
+            </div>
+
+            {!canManageStaff && attendances.length > 0 && (
+              <div className="space-y-2 border-t border-border pt-3">
+                <div className="text-xs font-bold uppercase text-text-muted">
+                  Log Absensi Terbaru
+                </div>
+                {attendances.slice(0, 6).map((a) => (
+                  <div
+                    key={a.id}
+                    className="flex items-center justify-between rounded-md bg-bg p-2.5 text-xs"
+                  >
+                    <div>
+                      <div className="font-semibold text-text">
+                        {a.employeeName} ({a.clockType === "in" ? "Masuk" : "Pulang"})
+                      </div>
+                      <div className="text-[11px] text-text-muted">
+                        {new Date(a.createdAt).toLocaleString("id-ID")} | {a.locationLabel}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {canManageStaff && (
+            <div className="space-y-4 rounded-lg border border-border bg-surface p-5 shadow-card">
+              <div className="flex items-center gap-2 font-bold text-text">
+                <MapPin className="h-5 w-5 text-accent" />
+                <span>Input &amp; Kelola Absen Manual (Admin)</span>
+              </div>
+
+              <form onSubmit={handleManualAttendanceSave} className="space-y-2.5 rounded-md bg-bg p-3 text-xs">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <select
+                    value={manualEmpId}
+                    onChange={(e) => setManualEmpId(e.target.value)}
+                    className="rounded-md border border-border bg-surface px-2.5 py-2 text-xs font-medium"
+                  >
+                    {employees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.fullName} ({ROLE_LABELS[emp.role]})
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={manualClockType}
+                    onChange={(e) => setManualClockType(e.target.value as "in" | "out")}
+                    className="rounded-md border border-border bg-surface px-2.5 py-2 text-xs font-medium"
+                  >
+                    <option value="in">Absen Masuk</option>
+                    <option value="out">Absen Pulang</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="date"
+                    value={manualDate}
+                    onChange={(e) => setManualDate(e.target.value)}
+                    className="rounded-md border border-border bg-surface px-2.5 py-2 text-xs"
+                  />
+                  <input
+                    type="time"
+                    value={manualTime}
+                    onChange={(e) => setManualTime(e.target.value)}
+                    className="rounded-md border border-border bg-surface px-2.5 py-2 text-xs"
+                  />
+                </div>
+                <input
+                  value={manualNote}
+                  onChange={(e) => setManualNote(e.target.value)}
+                  placeholder="Catatan absen manual (opsional)"
+                  className="w-full rounded-md border border-border bg-surface px-2.5 py-2 text-xs"
+                />
+                <button
+                  type="submit"
+                  className="flex w-full items-center justify-center gap-1.5 rounded-md bg-accent py-2 text-xs font-bold text-on-accent"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Simpan Absen Manual</span>
+                </button>
+              </form>
+
+              <div className="space-y-2 border-t border-border pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase text-text-muted">
+                    Log Absen Tanggal {formatDateKeyId(attDateFilter)}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="date"
+                      value={attDateFilter}
+                      onChange={(e) => setAttDateFilter(e.target.value)}
+                      className="rounded-md border border-border bg-bg px-2 py-1 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setAttDateFilter(todayDateKey)}
+                      className="rounded-md border border-border bg-bg px-2 py-1 text-xs font-semibold"
+                    >
+                      Hari Ini
+                    </button>
+                  </div>
+                </div>
+
+                {filteredAttendances.length === 0 ? (
+                  <p className="rounded-md bg-bg p-3 text-center text-xs text-text-muted">
+                    Belum ada absen pada tanggal ini.
+                  </p>
+                ) : (
+                  <div className="max-h-72 space-y-2 overflow-y-auto">
+                    {filteredAttendances.map((a) => (
+                      <div
+                        key={a.id}
+                        className="flex items-center justify-between gap-2 rounded-md bg-bg p-2.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-text">
+                            {a.employeeName} ({a.clockType === "in" ? "Masuk" : "Pulang"})
+                          </div>
+                          <div className="truncate text-[11px] text-text-muted">
+                            {new Date(a.createdAt).toLocaleTimeString("id-ID", {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}{" "}
+                            WIB | {a.locationLabel}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (
+                              !(await confirmActionPin(
+                                `Hapus absen ${a.employeeName} (${formatDateKeyId(attDateFilter)})`,
+                              ))
+                            ) {
+                              return;
+                            }
+                            await adminDeleteAttendance(a.id);
+                          }}
+                          className="shrink-0 rounded-md border border-red-200 bg-red-50 p-1.5 text-danger hover:bg-red-100"
+                          title="Hapus absen"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab 3: Permohonan Buka Fitur (Jika Kemarin Libur - Khusus Admin) */}
+      {canManageStaff && tabToRender === "unlock" && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-3 rounded-lg border border-border bg-surface p-4 text-center shadow-card">
+            <div>
+              <div className="text-[11px] font-semibold uppercase text-text-muted">Menunggu</div>
+              <div className="mt-1 font-mono text-xl font-bold text-warning">
+                {attendanceUnlockRequests.filter((r) => r.status === "pending").length}
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] font-semibold uppercase text-text-muted">Dibuka</div>
+              <div className="mt-1 font-mono text-xl font-bold text-success">
+                {attendanceUnlockRequests.filter((r) => r.status === "approved").length}
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] font-semibold uppercase text-text-muted">Ditolak</div>
+              <div className="mt-1 font-mono text-xl font-bold text-danger">
+                {attendanceUnlockRequests.filter((r) => r.status === "rejected").length}
+              </div>
+            </div>
+          </div>
+
+          {attendanceUnlockRequests.length === 0 ? (
+            <div className="rounded-lg border border-border bg-surface p-8 text-center text-sm text-text-muted">
+              Belum ada permohonan buka fitur dari karyawan.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {attendanceUnlockRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4 shadow-card"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Unlock className="h-4 w-4 text-accent" />
+                      <span className="font-bold text-text">{req.employeeName}</span>
+                      <span
+                        className={`rounded-pill px-2 py-0.5 text-[10px] font-bold ${
+                          req.status === "approved"
+                            ? "bg-emerald-50 text-success"
+                            : req.status === "rejected"
+                              ? "bg-red-50 text-danger"
+                              : "bg-amber-100 text-warning"
+                        }`}
+                      >
+                        {req.status === "approved"
+                          ? "Dibuka"
+                          : req.status === "rejected"
+                            ? "Ditolak"
+                            : "Menunggu Admin"}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-xs text-text-muted">
+                      Tidak absen tanggal <b>{formatDateKeyId(req.missedDate)}</b> → untuk kerja{" "}
+                      <b>{formatDateKeyId(req.targetDate)}</b>
+                    </div>
+                    <div className="mt-0.5 text-xs text-text">Alasan: {req.reason}</div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {req.status === "pending" && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (
+                              !(await confirmActionPin(
+                                `Setujui buka fitur untuk ${req.employeeName}`,
+                              ))
+                            ) {
+                              return;
+                            }
+                            await reviewAttendanceUnlock(req.id, "approved");
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md bg-success px-3 py-1.5 text-xs font-bold text-white"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          <span>Setujui</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (
+                              !(await confirmActionPin(
+                                `Tolak permohonan buka fitur ${req.employeeName}`,
+                              ))
+                            ) {
+                              return;
+                            }
+                            await reviewAttendanceUnlock(req.id, "rejected");
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-danger"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          <span>Tolak</span>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (
+                          !(await confirmActionPin(
+                            `Hapus riwayat buka fitur ${req.employeeName}`,
+                          ))
+                        ) {
+                          return;
+                        }
+                        await deleteAttendanceUnlock(req.id);
+                      }}
+                      className="rounded-md border border-border bg-bg p-1.5 text-text-muted hover:text-danger"
+                      title="Hapus riwayat"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
