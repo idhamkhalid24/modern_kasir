@@ -2,9 +2,13 @@
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -22,16 +26,20 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var rootContainer: FrameLayout
+    private lateinit var statusBarScrim: View
     private lateinit var webView: WebView
     private lateinit var updateManager: UpdateManager
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     private var lastBackPressedMs: Long = 0L
+    private var defaultStatusBarColor: Int = Color.TRANSPARENT
+    private var defaultLightStatusBars: Boolean = false
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -56,24 +64,52 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
+        @Suppress("DEPRECATION")
+        defaultStatusBarColor = window.statusBarColor
+        defaultLightStatusBars = WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightStatusBars
 
         PermissionHelper.requestMissingPermissions(this)
 
         rootContainer = FrameLayout(this)
+        statusBarScrim = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                Gravity.TOP
+            )
+        }
         webView = WebView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
+        rootContainer.addView(statusBarScrim)
         rootContainer.addView(webView)
         setContentView(rootContainer)
 
-        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
             )
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            // Isi area status bar edge-to-edge (Android 15+) agar warna bisa berubah mengikuti role Kasir/Owner
+            (statusBarScrim.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                if (lp.height != bars.top) {
+                    lp.height = bars.top
+                    statusBarScrim.layoutParams = lp
+                }
+            }
+            (webView.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                if (lp.leftMargin != bars.left ||
+                    lp.topMargin != bars.top ||
+                    lp.rightMargin != bars.right ||
+                    lp.bottomMargin != bars.bottom
+                ) {
+                    lp.setMargins(bars.left, bars.top, bars.right, bars.bottom)
+                    webView.layoutParams = lp
+                }
+            }
             insets
         }
 
@@ -197,6 +233,29 @@ class MainActivity : AppCompatActivity() {
                     false
                 }
             }
+        }
+    }
+
+    fun applyStatusBarAppearance(colorHex: String?, lightIcons: Boolean) {
+        val trimmed = colorHex?.trim().orEmpty()
+        val insetsController = WindowInsetsControllerCompat(window, window.decorView)
+        if (trimmed.isEmpty()) {
+            statusBarScrim.setBackgroundColor(Color.TRANSPARENT)
+            @Suppress("DEPRECATION")
+            window.statusBarColor = defaultStatusBarColor
+            insetsController.isAppearanceLightStatusBars = defaultLightStatusBars
+            return
+        }
+        try {
+            val parsedColor = Color.parseColor(trimmed)
+            statusBarScrim.setBackgroundColor(parsedColor)
+            @Suppress("DEPRECATION")
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            @Suppress("DEPRECATION")
+            window.statusBarColor = parsedColor
+            insetsController.isAppearanceLightStatusBars = lightIcons
+        } catch (_: IllegalArgumentException) {
+            statusBarScrim.setBackgroundColor(Color.TRANSPARENT)
         }
     }
 

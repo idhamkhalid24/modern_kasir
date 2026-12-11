@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   canAccessScreen,
   DEFAULT_ACTION_PIN,
+  DEFAULT_THEME_COLOR,
   getDefaultScreenForRole,
+  getStatusBarAppearanceForRole,
   isAdminRole,
+  STAFF_STATUS_BAR_COLOR,
   verifyActionPin,
 } from "../utils/roles";
 
@@ -41,5 +44,33 @@ describe("Multi-Device Role Access Permissions", () => {
     expect(verifyActionPin("999")).toBe(false);
     expect(verifyActionPin("4567", "4567")).toBe(true);
     expect(verifyActionPin("123", "4567")).toBe(false);
+  });
+
+  it("applies yellow status bar only for cashier and warehouse staff", () => {
+    expect(getStatusBarAppearanceForRole(undefined)).toEqual({
+      nativeColorHex: "",
+      themeColor: DEFAULT_THEME_COLOR,
+      lightIcons: false,
+    });
+    expect(getStatusBarAppearanceForRole("owner")).toEqual({
+      nativeColorHex: "",
+      themeColor: DEFAULT_THEME_COLOR,
+      lightIcons: false,
+    });
+    expect(getStatusBarAppearanceForRole("manager")).toEqual({
+      nativeColorHex: "",
+      themeColor: DEFAULT_THEME_COLOR,
+      lightIcons: false,
+    });
+    expect(getStatusBarAppearanceForRole("cashier")).toEqual({
+      nativeColorHex: STAFF_STATUS_BAR_COLOR,
+      themeColor: STAFF_STATUS_BAR_COLOR,
+      lightIcons: true,
+    });
+    expect(getStatusBarAppearanceForRole("warehouse")).toEqual({
+      nativeColorHex: STAFF_STATUS_BAR_COLOR,
+      themeColor: STAFF_STATUS_BAR_COLOR,
+      lightIcons: true,
+    });
   });
 });

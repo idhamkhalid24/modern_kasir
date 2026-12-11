@@ -1,3 +1,6 @@
+import type { UserRole } from "../types/pos";
+import { getStatusBarAppearanceForRole } from "../utils/roles";
+
 export interface AndroidDeviceInfo {
   isAndroidApk: boolean;
   versionCode: number;
@@ -22,6 +25,7 @@ export interface NativeBridgeInterface {
   vibrate(ms: number): void;
   checkForUpdatesNow(): void;
   openApkUrl(url: string): void;
+  setStatusBarColor?: (colorHex: string, lightIcons: boolean) => void;
 }
 
 declare global {
@@ -188,5 +192,18 @@ export function openExternalApkDownload(url: string): void {
     window.AndroidBridge!.openApkUrl(url);
   } else if (typeof window !== "undefined") {
     window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
+
+export function syncStatusBarForRole(role: UserRole | undefined): void {
+  const appearance = getStatusBarAppearanceForRole(role);
+  if (typeof document !== "undefined") {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute("content", appearance.themeColor);
+    }
+  }
+  if (isAndroidApk() && typeof window.AndroidBridge?.setStatusBarColor === "function") {
+    window.AndroidBridge.setStatusBarColor(appearance.nativeColorHex, appearance.lightIcons);
   }
 }

@@ -12,6 +12,7 @@ import {
 import { LoginPage } from "./pages/LoginPage";
 import { PosPage } from "./pages/PosPage";
 import type { AppScreen } from "./types/pos";
+import { syncStatusBarForRole } from "./services/androidBridge";
 import { ROLE_ALLOWED_SCREENS, canAccessScreen, getDefaultScreenForRole } from "./utils/roles";
 
 const pageLoaders: Record<Exclude<AppScreen, "pos">, () => Promise<{ default: ComponentType }>> = {
@@ -53,6 +54,10 @@ function AppContent() {
   // Hitungan popstate yang memang berasal dari pembersihan history drawer agar tidak mem-pop halaman
   const suppressPopCountRef = useRef(0);
   const screen = screenHistory[screenHistory.length - 1] || "pos";
+
+  useEffect(() => {
+    syncStatusBarForRole(currentUser?.role);
+  }, [currentUser?.role]);
 
   useEffect(() => {
     mobileMenuOpenRef.current = mobileMenuOpen;

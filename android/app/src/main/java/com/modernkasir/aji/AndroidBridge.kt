@@ -251,4 +251,11 @@ class AndroidBridge(
             updateManager.downloadAndInstallApk(url)
         }
     }
+
+    @JavascriptInterface
+    fun setStatusBarColor(colorHex: String, lightIcons: Boolean) {
+        activity.runOnUiThread {
+            (activity as? MainActivity)?.applyStatusBarAppearance(colorHex, lightIcons)
+        }
+    }
 }

@@ -28,6 +28,32 @@ export function isAdminRole(role: UserRole | undefined): boolean {
   return role === "owner" || role === "manager";
 }
 
+export interface RoleStatusBarAppearance {
+  nativeColorHex: string;
+  themeColor: string;
+  lightIcons: boolean;
+}
+
+export const DEFAULT_THEME_COLOR = "#0f766e";
+export const STAFF_STATUS_BAR_COLOR = "#FACC15";
+
+export function getStatusBarAppearanceForRole(
+  role: UserRole | undefined,
+): RoleStatusBarAppearance {
+  if (role && !isAdminRole(role)) {
+    return {
+      nativeColorHex: STAFF_STATUS_BAR_COLOR,
+      themeColor: STAFF_STATUS_BAR_COLOR,
+      lightIcons: true,
+    };
+  }
+  return {
+    nativeColorHex: "",
+    themeColor: DEFAULT_THEME_COLOR,
+    lightIcons: false,
+  };
+}
+
 export const DEFAULT_ACTION_PIN = "123";
 
 export function verifyActionPin(enteredPin: string, configuredPin?: string): boolean {
