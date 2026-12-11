@@ -8,7 +8,6 @@ import {
   Minus,
   PauseCircle,
   Plus,
-  RotateCcw,
   Search,
   ShoppingBag,
   Tag,
@@ -22,56 +21,7 @@ import { MidtransModal } from "../components/MidtransModal";
 import { ReceiptModal } from "../components/ReceiptModal";
 import { usePos } from "../context/PosContext";
 import type { PaymentEntry, PaymentMethod, Product, Transaction } from "../types/pos";
-import { formatQty, formatRupiah } from "../utils/pricing";
-
-function CartPriceInput({
-  value,
-  label,
-  onChangePrice,
-}: {
-  value: number;
-  label: string;
-  onChangePrice: (nextPrice: number) => void;
-}) {
-  const [draft, setDraft] = useState(String(value));
-  const [focused, setFocused] = useState(false);
-
-  useEffect(() => {
-    if (!focused) {
-      setDraft(String(value));
-    }
-  }, [value, focused]);
-
-  return (
-    <div className="flex items-center rounded-sm border border-border-input bg-surface px-1.5 py-0.5 focus-within:border-accent">
-      <span className="mr-1 text-[10px] font-medium text-text-muted">Rp</span>
-      <input
-        type="number"
-        min={0}
-        aria-label={`Harga tawar ${label}`}
-        value={draft}
-        onFocus={(e) => {
-          setFocused(true);
-          e.currentTarget.select();
-        }}
-        onChange={(e) => {
-          const raw = e.target.value;
-          setDraft(raw);
-          if (raw.trim() !== "") {
-            onChangePrice(Math.max(0, Math.round(Number(raw) || 0)));
-          }
-        }}
-        onBlur={() => {
-          setFocused(false);
-          if (draft.trim() === "") {
-            setDraft(String(value));
-          }
-        }}
-        className="w-20 bg-transparent text-right font-mono text-xs font-bold text-text focus:outline-none"
-      />
-    </div>
-  );
-}
+import { computeNegotiatedCheckoutAmounts, formatQty, formatRupiah } from "../utils/pricing";
 
 export function PosPage() {
   const {
@@ -160,10 +110,52 @@ export function PosPage() {
 
   // Payment modal state
   const [payMethod, setPayMethod] = useState<PaymentMethod>("cash");
+  const [dealTotalStr, setDealTotalStr] = useState("");
   const [cashReceivedStr, setCashReceivedStr] = useState("");
+  const [cashTouched, setCashTouched] = useState(false);
   const [splitCashStr, setSplitCashStr] = useState("");
   const [payNotes, setPayNotes] = useState("");
   const [submittingPay, setSubmittingPay] = useState(false);
+
+  const selectedPromo = useMemo(
+    () => promos.find((p) => p.id === selectedPromoId) || null,
+    [promos, selectedPromoId],
+  );
+
+  const paymentTotals = useMemo(() => {
+    if (!isNegotiableMode) return cartTotals;
+    return computeNegotiatedCheckoutAmounts(
+      Number(dealTotalStr || 0),
+      activeOutlet.taxRateBps,
+      manualDiscountIdr,
+      selectedPromo,
+      cartTotals.itemCount,
+    );
+  }, [
+    isNegotiableMode,
+    dealTotalStr,
+    activeOutlet.taxRateBps,
+    manualDiscountIdr,
+    selectedPromo,
+    cartTotals,
+  ]);
+
+  useEffect(() => {
+    if (payModalOpen && isNegotiableMode && !cashTouched) {
+      setCashReceivedStr(paymentTotals.totalIdr > 0 ? String(paymentTotals.totalIdr) : "");
+    }
+  }, [payModalOpen, isNegotiableMode, cashTouched, paymentTotals.totalIdr]);
+
+  const preparePaymentModal = () => {
+    setPayMethod("cash");
+    const initialDeal = cartTotals.subtotalIdr > 0 ? String(cartTotals.subtotalIdr) : "";
+    setDealTotalStr(initialDeal);
+    setCashTouched(false);
+    setCashReceivedStr(isNegotiableMode ? initialDeal : String(cartTotals.totalIdr));
+    setSplitCashStr("0");
+    setPayNotes("");
+    setPayModalOpen(true);
+  };
 
   const openPaymentModal = () => {
     if (cart.length === 0) {
@@ -174,15 +166,15 @@ export function PosPage() {
       setShiftModalOpen(true);
       return;
     }
-    setPayMethod("cash");
-    setCashReceivedStr(String(cartTotals.totalIdr));
-    setSplitCashStr("0");
-    setPayNotes("");
-    setPayModalOpen(true);
+    preparePaymentModal();
   };
 
   const handleConfirmPayment = async () => {
-    const total = cartTotals.totalIdr;
+    if (isNegotiableMode && Number(dealTotalStr || 0) <= 0) {
+      notify("warning", "Masukkan total harga transaksi terlebih dahulu");
+      return;
+    }
+    const total = paymentTotals.totalIdr;
     const payments: PaymentEntry[] = [];
 
     if (payMethod === "cash") {
@@ -243,6 +235,9 @@ export function PosPage() {
       payments,
       notes: payNotes,
       midtransType: payMethod === "midtrans_qris" ? "qris" : "snap",
+      negotiatedSubtotalIdr: isNegotiableMode
+        ? Math.max(0, Math.round(Number(dealTotalStr || 0)))
+        : undefined,
     });
     setSubmittingPay(false);
 
@@ -379,31 +374,21 @@ export function PosPage() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="font-semibold text-text">{item.productName}</div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-text-muted">
-                      {!isNegotiableMode && (
+                    {!isNegotiableMode && (
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-text-muted">
                         <span className="font-mono">{formatRupiah(item.unitPriceIdr)}</span>
-                      )}
-                      {isNegotiableMode && item.isCustomPrice && (
-                        <span className="text-[10px] text-text-muted">
-                          Katalog: {formatRupiah(item.baseSellPriceIdr)}
-                        </span>
-                      )}
-                      {item.appliedTierLabel && (
-                        <span className="rounded-pill bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-success">
-                          {item.appliedTierLabel}
-                        </span>
-                      )}
-                      {item.savingsPerUnitIdr > 0 && (
-                        <span className="text-[10px] text-success">
-                          Hemat {formatRupiah(item.savingsPerUnitIdr * item.qty)}
-                        </span>
-                      )}
-                      {isNegotiableMode && item.unitPriceIdr < item.costPriceIdr && (
-                        <span className="rounded-pill bg-red-100 px-2 py-0.5 text-[10px] font-bold text-danger">
-                          Di bawah modal ({formatRupiah(item.costPriceIdr)})
-                        </span>
-                      )}
-                    </div>
+                        {item.appliedTierLabel && (
+                          <span className="rounded-pill bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-success">
+                            {item.appliedTierLabel}
+                          </span>
+                        )}
+                        {item.savingsPerUnitIdr > 0 && (
+                          <span className="text-[10px] text-success">
+                            Hemat {formatRupiah(item.savingsPerUnitIdr * item.qty)}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -415,7 +400,7 @@ export function PosPage() {
                 </div>
 
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                  {/* Multi-Satuan Selector & Input Harga Tawar */}
+                  {/* Multi-Satuan Selector */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {product && product.units.length > 0 ? (
                       <select
@@ -439,33 +424,9 @@ export function PosPage() {
                         {item.unitName}
                       </span>
                     )}
-
-                    {isNegotiableMode && (
-                      <div className="flex items-center gap-1">
-                        <CartPriceInput
-                          value={item.unitPriceIdr}
-                          label={item.productName}
-                          onChangePrice={(nextPrice) =>
-                            updateCartItem(item.lineId, { customUnitPriceIdr: nextPrice })
-                          }
-                        />
-                        {item.isCustomPrice && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateCartItem(item.lineId, { customUnitPriceIdr: null })
-                            }
-                            title="Kembalikan ke harga katalog"
-                            className="rounded-sm border border-border bg-surface p-1 text-text-muted hover:border-accent hover:text-accent"
-                          >
-                            <RotateCcw className="h-3 w-3" />
-                          </button>
-                        )}
-                      </div>
-                    )}
                   </div>
 
-                  {/* Qty Stepper + Subtotal */}
+                  {/* Qty Stepper + Subtotal (Subtotal hanya tampil di Harga Pas) */}
                   <div className="flex items-center gap-2">
                     <div className="flex items-center rounded-md border border-border bg-surface">
                       <button
@@ -493,9 +454,11 @@ export function PosPage() {
                         <Plus className="h-3.5 w-3.5" />
                       </button>
                     </div>
-                    <div className="w-24 text-right font-mono text-xs font-bold text-text">
-                      {formatRupiah(item.subtotalIdr)}
-                    </div>
+                    {!isNegotiableMode && (
+                      <div className="w-24 text-right font-mono text-xs font-bold text-text">
+                        {formatRupiah(item.subtotalIdr)}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -507,15 +470,19 @@ export function PosPage() {
       {/* Footer Totals & Checkout */}
       <div className="border-t border-border bg-surface p-3.5">
         <div className="mb-2 space-y-1 text-xs">
-          <div className="flex justify-between text-text-muted">
-            <span>Subtotal</span>
-            <span className="font-mono">{formatRupiah(cartTotals.subtotalIdr)}</span>
-          </div>
-          {cartTotals.totalSavingsIdr > 0 && (
-            <div className="flex justify-between text-success">
-              <span>Hemat Harga Grosir</span>
-              <span className="font-mono">-{formatRupiah(cartTotals.totalSavingsIdr)}</span>
-            </div>
+          {!isNegotiableMode && (
+            <>
+              <div className="flex justify-between text-text-muted">
+                <span>Subtotal</span>
+                <span className="font-mono">{formatRupiah(cartTotals.subtotalIdr)}</span>
+              </div>
+              {cartTotals.totalSavingsIdr > 0 && (
+                <div className="flex justify-between text-success">
+                  <span>Hemat Harga Grosir</span>
+                  <span className="font-mono">-{formatRupiah(cartTotals.totalSavingsIdr)}</span>
+                </div>
+              )}
+            </>
           )}
           <div className="flex items-center justify-between text-text-muted">
             <span>Diskon Nota</span>
@@ -528,22 +495,26 @@ export function PosPage() {
               className="w-28 rounded-sm border border-border px-2 py-0.5 text-right font-mono text-xs text-text"
             />
           </div>
-          {cartTotals.promoDiscountIdr > 0 && (
-            <div className="flex justify-between text-success">
-              <span>Diskon Promo</span>
-              <span className="font-mono">-{formatRupiah(cartTotals.promoDiscountIdr)}</span>
-            </div>
+          {!isNegotiableMode && (
+            <>
+              {cartTotals.promoDiscountIdr > 0 && (
+                <div className="flex justify-between text-success">
+                  <span>Diskon Promo</span>
+                  <span className="font-mono">-{formatRupiah(cartTotals.promoDiscountIdr)}</span>
+                </div>
+              )}
+              {cartTotals.taxIdr > 0 && (
+                <div className="flex justify-between text-text-muted">
+                  <span>Pajak</span>
+                  <span className="font-mono">{formatRupiah(cartTotals.taxIdr)}</span>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-border pt-2 text-base font-bold text-text">
+                <span>TOTAL</span>
+                <span className="font-mono text-accent">{formatRupiah(cartTotals.totalIdr)}</span>
+              </div>
+            </>
           )}
-          {cartTotals.taxIdr > 0 && (
-            <div className="flex justify-between text-text-muted">
-              <span>Pajak</span>
-              <span className="font-mono">{formatRupiah(cartTotals.taxIdr)}</span>
-            </div>
-          )}
-          <div className="flex justify-between border-t border-border pt-2 text-base font-bold text-text">
-            <span>TOTAL</span>
-            <span className="font-mono text-accent">{formatRupiah(cartTotals.totalIdr)}</span>
-          </div>
         </div>
 
         <button
@@ -553,7 +524,11 @@ export function PosPage() {
           className="flex w-full items-center justify-center gap-2 rounded-md bg-accent py-3 text-sm font-bold text-on-accent shadow-sm transition hover:opacity-95 disabled:opacity-40"
         >
           <Wallet className="h-4 w-4" />
-          <span>Bayar {cart.length > 0 ? formatRupiah(cartTotals.totalIdr) : ""}</span>
+          <span>
+            {isNegotiableMode
+              ? "Lanjut Pembayaran (Isi Total)"
+              : `Bayar ${cart.length > 0 ? formatRupiah(cartTotals.totalIdr) : ""}`}
+          </span>
         </button>
       </div>
     </div>
@@ -663,12 +638,18 @@ export function PosPage() {
                       </div>
                       <div className="line-clamp-2 text-sm font-semibold text-text">{p.name}</div>
                       <div className="mt-1.5 font-mono text-sm font-bold text-accent">
-                        {formatRupiah(p.sellPriceIdr)}
-                        <span className="text-[11px] font-normal text-text-muted">
-                          /{p.baseUnit}
-                        </span>
+                        {isNegotiableMode && p.sellPriceIdr === 0 ? (
+                          <span className="text-xs font-semibold text-warning">Harga Tawar</span>
+                        ) : (
+                          <>
+                            {formatRupiah(p.sellPriceIdr)}
+                            <span className="text-[11px] font-normal text-text-muted">
+                              /{p.baseUnit}
+                            </span>
+                          </>
+                        )}
                       </div>
-                      {p.wholesaleTiers.length > 0 && (
+                      {!isNegotiableMode && p.wholesaleTiers.length > 0 && (
                         <div className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-success">
                           <Layers className="h-3 w-3" />
                           <span>
@@ -688,7 +669,10 @@ export function PosPage() {
                             onClick={() => addToCart(p, u.id, 1)}
                             className="rounded-sm border border-border bg-bg px-1.5 py-0.5 text-[10px] font-medium text-text hover:border-accent hover:text-accent"
                           >
-                            +{u.unitName} ({formatRupiah(u.sellPriceIdr)})
+                            +{u.unitName}
+                            {isNegotiableMode && u.sellPriceIdr === 0
+                              ? ""
+                              : ` (${formatRupiah(u.sellPriceIdr)})`}
                           </button>
                         ))}
                       </div>
@@ -719,7 +703,9 @@ export function PosPage() {
               <span className="text-sm font-bold">{formatQty(cartTotals.itemCount)} Item</span>
             </div>
             <span className="font-mono text-base font-bold">
-              {formatRupiah(cartTotals.totalIdr)} -&gt; Bayar
+              {isNegotiableMode
+                ? "Isi Total & Bayar ->"
+                : `${formatRupiah(cartTotals.totalIdr)} -> Bayar`}
             </span>
           </button>
         </div>
@@ -745,12 +731,54 @@ export function PosPage() {
               </button>
             </div>
 
-            <div className="mb-4 rounded-md bg-bg p-3 text-center">
-              <div className="text-xs text-text-muted">Total Tagihan</div>
-              <div className="font-mono text-2xl font-bold text-accent">
-                {formatRupiah(cartTotals.totalIdr)}
+            {isNegotiableMode ? (
+              <div className="mb-4 space-y-2 rounded-md border border-border bg-bg p-3">
+                <label className="block text-xs font-semibold text-text-muted">
+                  Total Harga Transaksi (Rp)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  autoFocus
+                  value={dealTotalStr}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => setDealTotalStr(e.target.value)}
+                  placeholder="Masukkan total harga (misal: 50000)"
+                  className="w-full rounded-md border border-border-input bg-surface px-3 py-2 text-center font-mono text-xl font-bold text-accent focus:border-accent focus:outline-none"
+                />
+                {(paymentTotals.totalDiscountIdr > 0 || paymentTotals.taxIdr > 0) && (
+                  <div className="space-y-0.5 border-t border-border pt-2 text-xs">
+                    {paymentTotals.totalDiscountIdr > 0 && (
+                      <div className="flex justify-between text-success">
+                        <span>Diskon (Nota/Promo)</span>
+                        <span className="font-mono">
+                          -{formatRupiah(paymentTotals.totalDiscountIdr)}
+                        </span>
+                      </div>
+                    )}
+                    {paymentTotals.taxIdr > 0 && (
+                      <div className="flex justify-between text-text-muted">
+                        <span>Pajak</span>
+                        <span className="font-mono">{formatRupiah(paymentTotals.taxIdr)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between font-bold text-text">
+                      <span>Total Tagihan Akhir</span>
+                      <span className="font-mono text-accent">
+                        {formatRupiah(paymentTotals.totalIdr)}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
+            ) : (
+              <div className="mb-4 rounded-md bg-bg p-3 text-center">
+                <div className="text-xs text-text-muted">Total Tagihan</div>
+                <div className="font-mono text-2xl font-bold text-accent">
+                  {formatRupiah(paymentTotals.totalIdr)}
+                </div>
+              </div>
+            )}
 
             <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
               {[
@@ -780,31 +808,46 @@ export function PosPage() {
                 <label className="block text-xs font-medium text-text-muted">Uang Diterima</label>
                 <input
                   type="number"
+                  min={0}
                   value={cashReceivedStr}
-                  onChange={(e) => setCashReceivedStr(e.target.value)}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => {
+                    setCashTouched(true);
+                    setCashReceivedStr(e.target.value);
+                  }}
+                  placeholder="0"
                   className="w-full rounded-md border border-border-input px-3 py-2 font-mono text-base font-bold"
                 />
                 <div className="flex flex-wrap gap-1.5">
                   {[
-                    cartTotals.totalIdr,
-                    Math.ceil(cartTotals.totalIdr / 10000) * 10000,
+                    paymentTotals.totalIdr,
+                    ...(paymentTotals.totalIdr > 0
+                      ? [Math.ceil(paymentTotals.totalIdr / 10000) * 10000]
+                      : []),
                     50000,
                     100000,
-                  ].map((amt, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      onClick={() => setCashReceivedStr(String(amt))}
-                      className="rounded-pill border border-border bg-bg px-2.5 py-1 font-mono text-xs font-semibold hover:border-accent"
-                    >
-                      {i === 0 ? "Uang Pas" : formatRupiah(amt)}
-                    </button>
-                  ))}
+                  ]
+                    .filter((amt, idx, arr) => idx === 0 || (amt > 0 && arr.indexOf(amt) === idx))
+                    .map((amt, i) => (
+                      <button
+                        key={`${amt}-${i}`}
+                        type="button"
+                        onClick={() => {
+                          setCashTouched(i !== 0);
+                          setCashReceivedStr(String(amt));
+                        }}
+                        className="rounded-pill border border-border bg-bg px-2.5 py-1 font-mono text-xs font-semibold hover:border-accent"
+                      >
+                        {i === 0 ? "Uang Pas" : formatRupiah(amt)}
+                      </button>
+                    ))}
                 </div>
                 <div className="flex justify-between rounded-md bg-emerald-50 px-3 py-2 text-sm font-bold text-success">
                   <span>Kembalian</span>
                   <span className="font-mono">
-                    {formatRupiah(Math.max(0, Number(cashReceivedStr || 0) - cartTotals.totalIdr))}
+                    {formatRupiah(
+                      Math.max(0, Number(cashReceivedStr || 0) - paymentTotals.totalIdr),
+                    )}
                   </span>
                 </div>
               </div>
@@ -825,7 +868,7 @@ export function PosPage() {
                   <span>Sisa Non-Tunai / Transfer:</span>
                   <span className="font-mono">
                     {formatRupiah(
-                      Math.max(0, cartTotals.totalIdr - Math.max(0, Number(splitCashStr || 0))),
+                      Math.max(0, paymentTotals.totalIdr - Math.max(0, Number(splitCashStr || 0))),
                     )}
                   </span>
                 </div>
@@ -920,7 +963,7 @@ export function PosPage() {
                 onClick={async () => {
                   await openShift(Math.max(0, Number(openingCashInput || 0)), "Buka shift dari POS");
                   setShiftModalOpen(false);
-                  setPayModalOpen(true);
+                  preparePaymentModal();
                 }}
                 className="flex-1 rounded-md bg-accent py-2.5 text-sm font-semibold text-on-accent"
               >

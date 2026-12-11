@@ -4,6 +4,7 @@ import {
   buildCartLine,
   calculateBaseStockDeduction,
   calculateCartTotals,
+  computeNegotiatedCheckoutAmounts,
   findProductByBarcode,
   normalizeCartForPricingMode,
 } from "../utils/pricing";
@@ -75,5 +76,13 @@ describe("Retail POS Pricing, Multi-Unit & Barcode Engine", () => {
     expect(normalizedInFixed[0].isCustomPrice).toBe(false);
     expect(normalizedInFixed[0].unitPriceIdr).toBe(3200);
     expect(normalizedInFixed[0].appliedTierLabel).toBe("Grosir 6+");
+  });
+
+  it("computes lump-sum negotiated checkout totals with optional manual discount", () => {
+    const totals = computeNegotiatedCheckoutAmounts(100000, 0, 10000, null, 2);
+    expect(totals.subtotalIdr).toBe(100000);
+    expect(totals.totalDiscountIdr).toBe(10000);
+    expect(totals.totalIdr).toBe(90000);
+    expect(totals.itemCount).toBe(2);
   });
 });

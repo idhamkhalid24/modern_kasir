@@ -57,6 +57,7 @@ import {
   buildCartLine,
   calculateBaseStockDeduction,
   calculateCartTotals,
+  computeNegotiatedCheckoutAmounts,
   findProductByBarcode,
   generateInvoiceNo,
   generateUuid,
@@ -160,6 +161,7 @@ interface PosContextValue {
     payments: PaymentEntry[];
     notes?: string;
     midtransType?: "qris" | "snap";
+    negotiatedSubtotalIdr?: number;
   }) => Promise<{
     ok: boolean;
     transaction?: Transaction;
@@ -1694,6 +1696,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       payments: PaymentEntry[];
       notes?: string;
       midtransType?: "qris" | "snap";
+      negotiatedSubtotalIdr?: number;
     }) => {
       if (cart.length === 0) {
         return { ok: false, error: "Keranjang belanja masih kosong" };
@@ -1706,20 +1709,51 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       const clientTxId = generateUuid();
       const invoiceNo = generateInvoiceNo("INV");
 
-      const txItems = cart.map((c) => ({
-        productId: c.productId,
-        productName: c.productName,
-        sku: c.sku,
-        unitName: c.unitName,
-        conversionQty: c.conversionQty,
-        qty: c.qty,
-        baseQtyDeducted: calculateBaseStockDeduction(c.qty, c.conversionQty),
-        unitPriceIdr: c.unitPriceIdr,
-        costPriceIdr: c.costPriceIdr,
-        discountIdr: c.discountIdr,
-        subtotalIdr: c.subtotalIdr,
-        isCustomPrice: c.isCustomPrice,
-      }));
+      const useNegotiatedTotal =
+        activeOutlet.pricingMode === "negotiable" && input.negotiatedSubtotalIdr !== undefined;
+      const finalTotals = useNegotiatedTotal
+        ? computeNegotiatedCheckoutAmounts(
+            input.negotiatedSubtotalIdr || 0,
+            activeOutlet.taxRateBps,
+            manualDiscountIdr,
+            selectedPromo,
+            cartTotals.itemCount,
+          )
+        : cartTotals;
+
+      const txItems = cart.map((c, idx) => {
+        if (!useNegotiatedTotal) {
+          return {
+            productId: c.productId,
+            productName: c.productName,
+            sku: c.sku,
+            unitName: c.unitName,
+            conversionQty: c.conversionQty,
+            qty: c.qty,
+            baseQtyDeducted: calculateBaseStockDeduction(c.qty, c.conversionQty),
+            unitPriceIdr: c.unitPriceIdr,
+            costPriceIdr: c.costPriceIdr,
+            discountIdr: c.discountIdr,
+            subtotalIdr: c.subtotalIdr,
+            isCustomPrice: c.isCustomPrice,
+          };
+        }
+        const allocateSingle = cart.length === 1 && idx === 0 && c.qty > 0;
+        return {
+          productId: c.productId,
+          productName: c.productName,
+          sku: c.sku,
+          unitName: c.unitName,
+          conversionQty: c.conversionQty,
+          qty: c.qty,
+          baseQtyDeducted: calculateBaseStockDeduction(c.qty, c.conversionQty),
+          unitPriceIdr: allocateSingle ? Math.round(finalTotals.subtotalIdr / c.qty) : 0,
+          costPriceIdr: c.costPriceIdr,
+          discountIdr: 0,
+          subtotalIdr: allocateSingle ? finalTotals.subtotalIdr : 0,
+          isCustomPrice: true,
+        };
+      });
 
       const tx: Transaction = {
         id: txId,
@@ -1731,10 +1765,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         customerName: customer?.name || "Umum",
         invoiceNo,
         status: isMidtrans ? "pending_payment" : "paid",
-        subtotalIdr: cartTotals.subtotalIdr,
-        discountIdr: cartTotals.totalDiscountIdr,
-        taxIdr: cartTotals.taxIdr,
-        totalIdr: cartTotals.totalIdr,
+        subtotalIdr: finalTotals.subtotalIdr,
+        discountIdr: finalTotals.totalDiscountIdr,
+        taxIdr: finalTotals.taxIdr,
+        totalIdr: finalTotals.totalIdr,
         paymentMethod: input.paymentMethod,
         items: txItems,
         payments: input.payments,
@@ -1889,8 +1923,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       customers,
       selectedCustomerId,
       activeOutlet.id,
+      activeOutlet.pricingMode,
+      activeOutlet.taxRateBps,
       activeShift?.id,
       currentUser?.fullName,
+      manualDiscountIdr,
+      selectedPromo,
       cartTotals,
       products,
       clearCart,

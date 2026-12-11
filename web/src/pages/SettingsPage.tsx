@@ -386,7 +386,7 @@ export function SettingsPage() {
               >
                 <div className="text-xs font-bold">Harga Tawar (Input Manual)</div>
                 <div className="mt-0.5 text-[11px] opacity-80">
-                  Kasir dapat menginput harga deal per item langsung saat transaksi.
+                  Total harga transaksi diinput manual oleh kasir saat pembayaran.
                 </div>
               </button>
               <button

@@ -123,6 +123,41 @@ export interface CartTotals {
   itemCount: number;
 }
 
+function buildTotalsFromSubtotal(
+  subtotalIdr: number,
+  taxRateBps: number,
+  manualDiscountIdr = 0,
+  promo?: Promo | null,
+  totalSavingsIdr = 0,
+  itemCount = 0,
+): CartTotals {
+  const safeSubtotal = Math.max(0, Math.round(subtotalIdr || 0));
+  let promoDiscountIdr = 0;
+  if (promo && promo.active && safeSubtotal >= promo.minPurchaseIdr) {
+    if (promo.discountType === "percent") {
+      promoDiscountIdr = Math.round((safeSubtotal * promo.discountValue) / 100);
+    } else {
+      promoDiscountIdr = promo.discountValue;
+    }
+  }
+
+  const totalDiscountIdr = Math.min(safeSubtotal, Math.max(0, manualDiscountIdr) + promoDiscountIdr);
+  const afterDiscount = Math.max(0, safeSubtotal - totalDiscountIdr);
+  const taxIdr = taxRateBps > 0 ? Math.round((afterDiscount * taxRateBps) / 10000) : 0;
+  const totalIdr = afterDiscount + taxIdr;
+
+  return {
+    subtotalIdr: safeSubtotal,
+    promoDiscountIdr,
+    manualDiscountIdr: Math.max(0, manualDiscountIdr),
+    totalDiscountIdr,
+    taxIdr,
+    totalIdr,
+    totalSavingsIdr,
+    itemCount,
+  };
+}
+
 export function calculateCartTotals(
   items: CartItem[],
   taxRateBps: number,
@@ -135,31 +170,17 @@ export function calculateCartTotals(
     0,
   );
   const itemCount = items.reduce((sum, item) => sum + item.qty, 0);
+  return buildTotalsFromSubtotal(subtotalIdr, taxRateBps, manualDiscountIdr, promo, totalSavingsIdr, itemCount);
+}
 
-  let promoDiscountIdr = 0;
-  if (promo && promo.active && subtotalIdr >= promo.minPurchaseIdr) {
-    if (promo.discountType === "percent") {
-      promoDiscountIdr = Math.round((subtotalIdr * promo.discountValue) / 100);
-    } else {
-      promoDiscountIdr = promo.discountValue;
-    }
-  }
-
-  const totalDiscountIdr = Math.min(subtotalIdr, Math.max(0, manualDiscountIdr) + promoDiscountIdr);
-  const afterDiscount = Math.max(0, subtotalIdr - totalDiscountIdr);
-  const taxIdr = taxRateBps > 0 ? Math.round((afterDiscount * taxRateBps) / 10000) : 0;
-  const totalIdr = afterDiscount + taxIdr;
-
-  return {
-    subtotalIdr,
-    promoDiscountIdr,
-    manualDiscountIdr: Math.max(0, manualDiscountIdr),
-    totalDiscountIdr,
-    taxIdr,
-    totalIdr,
-    totalSavingsIdr,
-    itemCount,
-  };
+export function computeNegotiatedCheckoutAmounts(
+  dealSubtotalIdr: number,
+  taxRateBps: number,
+  manualDiscountIdr = 0,
+  promo?: Promo | null,
+  itemCount = 0,
+): CartTotals {
+  return buildTotalsFromSubtotal(dealSubtotalIdr, taxRateBps, manualDiscountIdr, promo, 0, itemCount);
 }
 
 export function calculateBaseStockDeduction(qty: number, conversionQty: number): number {

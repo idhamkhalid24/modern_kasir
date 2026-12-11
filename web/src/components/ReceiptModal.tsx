@@ -38,8 +38,8 @@ export function ReceiptModal({
       items: transaction.items.map((i) => ({
         name: i.productName,
         qtyLabel: `${formatQty(i.qty)} ${i.unitName}`,
-        priceLabel: formatRupiah(i.unitPriceIdr),
-        subtotalLabel: formatRupiah(i.subtotalIdr),
+        priceLabel: i.subtotalIdr > 0 ? formatRupiah(i.unitPriceIdr) : "Harga Tawar",
+        subtotalLabel: i.subtotalIdr > 0 ? formatRupiah(i.subtotalIdr) : "-",
       })),
       subtotalLabel: formatRupiah(transaction.subtotalIdr),
       discountLabel: formatRupiah(transaction.discountIdr),
@@ -114,9 +114,11 @@ export function ReceiptModal({
                   <div className="font-semibold">{item.productName}</div>
                   <div className="flex justify-between text-[11px]">
                     <span>
-                      {formatQty(item.qty)} {item.unitName} x {formatRupiah(item.unitPriceIdr)}
+                      {item.subtotalIdr > 0
+                        ? `${formatQty(item.qty)} ${item.unitName} x ${formatRupiah(item.unitPriceIdr)}`
+                        : `${formatQty(item.qty)} ${item.unitName} (Harga Tawar)`}
                     </span>
-                    <span>{formatRupiah(item.subtotalIdr)}</span>
+                    <span>{item.subtotalIdr > 0 ? formatRupiah(item.subtotalIdr) : "-"}</span>
                   </div>
                 </div>
               ))}
