@@ -150,6 +150,13 @@ export interface PaymentEntry {
   status: "pending" | "settled" | "failed" | "expired" | "refunded";
 }
 
+export interface MidtransChargeData {
+  orderId: string;
+  snapToken?: string;
+  redirectUrl?: string;
+  qrisUrl?: string;
+}
+
 export interface TransactionItem {
   productId: string;
   productName: string;

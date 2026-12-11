@@ -44,6 +44,7 @@ import type {
   HoldOrder,
   ManualBonusKind,
   ManualBonusRecord,
+  MidtransChargeData,
   Outlet,
   PaymentEntry,
   PaymentMethod,
@@ -181,15 +182,17 @@ interface PosContextValue {
   }) => Promise<{
     ok: boolean;
     transaction?: Transaction;
-    midtransData?: {
-      orderId: string;
-      snapToken?: string;
-      redirectUrl?: string;
-      qrisUrl?: string;
-    };
+    midtransData?: MidtransChargeData;
     error?: string;
   }>;
   simulateMidtransSettled: (transactionId: string) => void;
+  /** Buat ulang / ambil QRIS Midtrans untuk transaksi yang masih "Menunggu Bayar". */
+  regenerateMidtransPayment: (transactionId: string) => Promise<{
+    ok: boolean;
+    transaction?: Transaction;
+    midtransData?: MidtransChargeData;
+    error?: string;
+  }>;
 
   voidRequests: VoidRequest[];
   requestVoidOrRefund: (
@@ -1955,6 +1958,61 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     [currentUser, attendances, attendanceUnlockRequests, dailyClosings],
   );
 
+  // Midtrans charge (QRIS/Snap) untuk transaksi "Menunggu Bayar" + simpan URL ke transaksi lokal
+  const createMidtransCharge = useCallback(
+    async (
+      tx: Transaction,
+      paymentType: "qris" | "snap",
+    ): Promise<{ data?: MidtransChargeData; transaction: Transaction; error?: string }> => {
+      if (!supabase || !supabaseUserId || !isOnline) {
+        return {
+          transaction: tx,
+          error: "Butuh koneksi internet & Supabase aktif untuk membuat QRIS Midtrans",
+        };
+      }
+      const customer = customers.find((c) => c.id === tx.customerId);
+      const midRes = await invokeEdgeFunction<{
+        order_id: string;
+        snap_token?: string;
+        redirect_url?: string;
+        qris_url?: string;
+      }>(supabase, "midtrans-create-tx", {
+        transaction_id: tx.id,
+        invoice_no: tx.invoiceNo,
+        amount_idr: tx.totalIdr,
+        payment_type: paymentType,
+        customer_name: customer?.name || "Pelanggan Toko",
+        customer_email: customer?.email || "pelanggan@toko.local",
+      });
+      if (midRes.error || !midRes.data) {
+        return { transaction: tx, error: midRes.error || "Gagal membuat pembayaran Midtrans" };
+      }
+      const data: MidtransChargeData = {
+        orderId: midRes.data.order_id,
+        snapToken: midRes.data.snap_token,
+        redirectUrl: midRes.data.redirect_url,
+        qrisUrl: midRes.data.qris_url,
+      };
+      const updatedTx: Transaction = {
+        ...tx,
+        payments: tx.payments.map((p) =>
+          p.provider === "midtrans_qris" || p.provider === "midtrans_snap"
+            ? {
+                ...p,
+                midtransOrderId: data.orderId,
+                midtransSnapToken: data.snapToken || p.midtransSnapToken,
+                midtransRedirectUrl: data.redirectUrl || p.midtransRedirectUrl,
+                midtransQrisUrl: data.qrisUrl || p.midtransQrisUrl,
+              }
+            : p,
+        ),
+      };
+      setTransactions((prev) => prev.map((t) => (t.id === tx.id ? { ...t, payments: updatedTx.payments } : t)));
+      return { data, transaction: updatedTx };
+    },
+    [supabase, supabaseUserId, isOnline, customers],
+  );
+
   // Checkout Cart (Tunai, Transfer, Split, Midtrans QRIS/Snap)
   const checkoutCart = useCallback(
     async (input: {
@@ -2132,32 +2190,11 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
               });
             }
           } else {
-            const midRes = await invokeEdgeFunction<{
-              order_id: string;
-              snap_token?: string;
-              redirect_url?: string;
-              qris_url?: string;
-            }>(supabase, "midtrans-create-tx", {
-              transaction_id: tx.id,
-              invoice_no: invoiceNo,
-              amount_idr: tx.totalIdr,
-              payment_type: input.midtransType || "qris",
-              customer_name: customer?.name || "Pelanggan Toko",
-              customer_email: customer?.email || "pelanggan@toko.local",
-            });
-            if (midRes.error || !midRes.data) {
-              return { ok: true, transaction: tx, error: midRes.error || "Gagal membuat Midtrans" };
+            const charge = await createMidtransCharge(tx, input.midtransType || "qris");
+            if (charge.error || !charge.data) {
+              return { ok: true, transaction: tx, error: charge.error };
             }
-            return {
-              ok: true,
-              transaction: tx,
-              midtransData: {
-                orderId: midRes.data.order_id,
-                snapToken: midRes.data.snap_token,
-                redirectUrl: midRes.data.redirect_url,
-                qrisUrl: midRes.data.qris_url,
-              },
-            };
+            return { ok: true, transaction: charge.transaction, midtransData: charge.data };
           }
         } else if (!isMidtrans) {
           setOfflineQueue((prev) => [...prev, tx]);
@@ -2189,7 +2226,25 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       isOnline,
       pushTransactionToSupabase,
       transactionGate,
+      createMidtransCharge,
     ],
+  );
+
+  const regenerateMidtransPayment = useCallback(
+    async (transactionId: string) => {
+      const tx = transactions.find((t) => t.id === transactionId);
+      if (!tx) return { ok: false, error: "Transaksi tidak ditemukan" };
+      if (tx.status !== "pending_payment") {
+        return { ok: false, transaction: tx, error: "Transaksi ini tidak sedang menunggu pembayaran" };
+      }
+      const paymentType = tx.paymentMethod === "midtrans_snap" ? "snap" : "qris";
+      const charge = await createMidtransCharge(tx, paymentType);
+      if (charge.error || !charge.data) {
+        return { ok: false, transaction: tx, error: charge.error };
+      }
+      return { ok: true, transaction: charge.transaction, midtransData: charge.data };
+    },
+    [transactions, createMidtransCharge],
   );
 
   const simulateMidtransSettled = useCallback(
@@ -3470,6 +3525,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         syncOfflineQueue,
         checkoutCart,
         simulateMidtransSettled,
+        regenerateMidtransPayment,
         voidRequests,
         requestVoidOrRefund,
         localApproveVoid,

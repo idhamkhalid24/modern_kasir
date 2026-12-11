@@ -1,11 +1,15 @@
 import { Suspense, lazy, useMemo, useState } from "react";
-import { Printer, Search, Trash2 } from "lucide-react";
+import { Printer, QrCode, Search, Trash2 } from "lucide-react";
 import { usePos } from "../context/PosContext";
 
 const ReceiptModal = lazy(() =>
   import("../components/ReceiptModal").then((m) => ({ default: m.ReceiptModal })),
 );
+const MidtransModal = lazy(() =>
+  import("../components/MidtransModal").then((m) => ({ default: m.MidtransModal })),
+);
 import type { Transaction } from "../types/pos";
+import { getStoredMidtransState, type MidtransModalState } from "../utils/midtransState";
 import { formatQty, formatRupiah } from "../utils/pricing";
 import { isAdminRole } from "../utils/roles";
 import { getVisibleTransactionsForUser, isSameLocalCalendarDay } from "../utils/transactionFilters";
@@ -27,6 +31,7 @@ export function TransactionsPage() {
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [midtransState, setMidtransState] = useState<MidtransModalState | null>(null);
 
   const isAdmin = isAdminRole(currentUser?.role);
 
@@ -152,6 +157,16 @@ export function TransactionsPage() {
               </div>
 
               <div className="flex flex-wrap gap-2 pt-1">
+                {tx.status === "pending_payment" && (
+                  <button
+                    type="button"
+                    onClick={() => setMidtransState(getStoredMidtransState(tx))}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-accent py-2 text-xs font-semibold text-on-accent"
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    <span>Tampilkan QRIS</span>
+                  </button>
+                )}
                 {tx.status === "pending_payment" && isDemoMode && (
                   <button
                     type="button"
@@ -236,6 +251,16 @@ export function TransactionsPage() {
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex gap-1.5">
+                        {tx.status === "pending_payment" && (
+                          <button
+                            type="button"
+                            onClick={() => setMidtransState(getStoredMidtransState(tx))}
+                            className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1.5 text-xs font-semibold text-on-accent"
+                          >
+                            <QrCode className="h-3.5 w-3.5" />
+                            <span>QRIS</span>
+                          </button>
+                        )}
                         {tx.status === "pending_payment" && isDemoMode && (
                           <button
                             type="button"
@@ -336,6 +361,19 @@ export function TransactionsPage() {
       {selectedTx && (
         <Suspense fallback={null}>
           <ReceiptModal transaction={selectedTx} onClose={() => setSelectedTx(null)} />
+        </Suspense>
+      )}
+
+      {midtransState && (
+        <Suspense fallback={null}>
+          <MidtransModal
+            state={midtransState}
+            onClose={() => setMidtransState(null)}
+            onPaidSuccess={(tx) => {
+              setMidtransState(null);
+              setSelectedTx(tx);
+            }}
+          />
         </Suspense>
       )}
     </div>

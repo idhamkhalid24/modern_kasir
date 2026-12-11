@@ -1,6 +1,8 @@
-import { CheckCircle2, ExternalLink, QrCode, X } from "lucide-react";
+import { useState } from "react";
+import { CheckCircle2, ExternalLink, QrCode, RefreshCw, X } from "lucide-react";
 import { usePos } from "../context/PosContext";
 import type { Transaction } from "../types/pos";
+import type { MidtransModalState } from "../utils/midtransState";
 import { formatRupiah } from "../utils/pricing";
 
 export function MidtransModal({
@@ -8,21 +10,32 @@ export function MidtransModal({
   onClose,
   onPaidSuccess,
 }: {
-  state: {
-    transaction: Transaction;
-    orderId?: string;
-    qrisUrl?: string;
-    redirectUrl?: string;
-    error?: string;
-  } | null;
+  state: MidtransModalState | null;
   onClose: () => void;
   onPaidSuccess: (tx: Transaction) => void;
 }) {
-  const { transactions, simulateMidtransSettled, isDemoMode } = usePos();
+  const { transactions, simulateMidtransSettled, regenerateMidtransPayment, isDemoMode } = usePos();
+  const [override, setOverride] = useState<MidtransModalState | null>(null);
+  const [regenerating, setRegenerating] = useState(false);
   if (!state) return null;
 
-  const liveTx = transactions.find((t) => t.id === state.transaction.id) || state.transaction;
+  const view = override && override.transaction.id === state.transaction.id ? override : state;
+  const liveTx = transactions.find((t) => t.id === view.transaction.id) || view.transaction;
   const isPaid = liveTx.status === "paid";
+  const hasPaymentLink = Boolean(view.qrisUrl || view.redirectUrl);
+
+  const handleRegenerate = async () => {
+    setRegenerating(true);
+    const res = await regenerateMidtransPayment(liveTx.id);
+    setRegenerating(false);
+    setOverride({
+      transaction: res.transaction || liveTx,
+      orderId: res.midtransData?.orderId || view.orderId,
+      qrisUrl: res.midtransData?.qrisUrl || (res.ok ? undefined : view.qrisUrl),
+      redirectUrl: res.midtransData?.redirectUrl || (res.ok ? undefined : view.redirectUrl),
+      error: res.ok ? undefined : res.error,
+    });
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
@@ -60,24 +73,24 @@ export function MidtransModal({
           </div>
         ) : (
           <div className="space-y-3">
-            {state.qrisUrl ? (
+            {view.qrisUrl ? (
               <div className="flex flex-col items-center">
                 <img
-                  src={state.qrisUrl}
+                  src={view.qrisUrl}
                   alt="Kode QRIS Midtrans"
                   className="h-56 w-56 rounded-md border border-border bg-white p-2 object-contain"
                 />
-                <p className="mt-2 text-xs text-text-muted">
+                <p className="mt-2 text-center text-xs text-text-muted">
                   Minta pelanggan scan QRIS di atas. Status akan berubah otomatis saat lunas.
                 </p>
               </div>
-            ) : state.redirectUrl ? (
+            ) : view.redirectUrl ? (
               <div className="space-y-2 text-center">
                 <p className="text-sm text-text-muted">
                   Halaman Midtrans Snap siap dibuka untuk pembayaran QRIS, GoPay, VA, atau Kartu.
                 </p>
                 <a
-                  href={state.redirectUrl}
+                  href={view.redirectUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-semibold text-on-accent"
@@ -90,12 +103,38 @@ export function MidtransModal({
               <div className="rounded-md border border-dashed border-border-input bg-bg p-4 text-center">
                 <QrCode className="mx-auto mb-2 h-24 w-24 text-accent opacity-80" />
                 <div className="text-xs text-text-muted">
-                  {state.error
-                    ? `Catatan: ${state.error}`
-                    : "Preview QRIS Midtrans (Isi Midtrans Server Key & Supabase untuk QRIS asli)."}
+                  {view.error
+                    ? `Catatan: ${view.error}`
+                    : "QRIS belum tersedia. Tekan \"Buat QRIS\" untuk menampilkan barcode pembayaran."}
                 </div>
               </div>
             )}
+
+            {view.qrisUrl && view.error && (
+              <div className="rounded-md bg-amber-50 px-3 py-2 text-center text-xs text-warning">
+                Gagal membuat QRIS baru: {view.error}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={regenerating}
+              onClick={handleRegenerate}
+              className={`flex w-full items-center justify-center gap-2 rounded-md py-2.5 text-sm font-semibold disabled:opacity-50 ${
+                hasPaymentLink
+                  ? "border border-border bg-surface text-text hover:bg-bg"
+                  : "bg-accent text-on-accent"
+              }`}
+            >
+              <RefreshCw className={`h-4 w-4 ${regenerating ? "animate-spin" : ""}`} />
+              <span>
+                {regenerating
+                  ? "Membuat QRIS..."
+                  : hasPaymentLink
+                    ? "QRIS Kedaluwarsa? Buat Ulang"
+                    : "Buat QRIS"}
+              </span>
+            </button>
 
             {isDemoMode && (
               <button
