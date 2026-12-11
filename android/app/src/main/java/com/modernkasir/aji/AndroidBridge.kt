@@ -162,9 +162,11 @@ class AndroidBridge(
         for (i in 0 until items.length()) {
             val item = items.getJSONObject(i)
             sb.append(item.optString("name", "")).append("\n")
-            val left = "${item.optString("qtyLabel", "")} x ${item.optString("priceLabel", "")}"
+            val qtyLabel = item.optString("qtyLabel", "")
+            val priceLabel = item.optString("priceLabel", "")
+            val left = if (priceLabel.isNotBlank()) "$qtyLabel x $priceLabel" else qtyLabel
             val right = item.optString("subtotalLabel", "")
-            sb.append(row(left, right)).append("\n")
+            sb.append(if (right.isNotBlank()) row(left, right) else left).append("\n")
         }
 
         sb.append(line).append("\n")

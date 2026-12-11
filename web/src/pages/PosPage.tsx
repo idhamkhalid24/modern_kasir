@@ -148,10 +148,9 @@ export function PosPage() {
 
   const preparePaymentModal = () => {
     setPayMethod("cash");
-    const initialDeal = cartTotals.subtotalIdr > 0 ? String(cartTotals.subtotalIdr) : "";
-    setDealTotalStr(initialDeal);
+    setDealTotalStr("");
     setCashTouched(false);
-    setCashReceivedStr(isNegotiableMode ? initialDeal : String(cartTotals.totalIdr));
+    setCashReceivedStr(isNegotiableMode ? "" : String(cartTotals.totalIdr));
     setSplitCashStr("0");
     setPayNotes("");
     setPayModalOpen(true);
@@ -637,26 +636,24 @@ export function PosPage() {
                         </span>
                       </div>
                       <div className="line-clamp-2 text-sm font-semibold text-text">{p.name}</div>
-                      <div className="mt-1.5 font-mono text-sm font-bold text-accent">
-                        {isNegotiableMode && p.sellPriceIdr === 0 ? (
-                          <span className="text-xs font-semibold text-warning">Harga Tawar</span>
-                        ) : (
-                          <>
+                      {!isNegotiableMode && (
+                        <>
+                          <div className="mt-1.5 font-mono text-sm font-bold text-accent">
                             {formatRupiah(p.sellPriceIdr)}
                             <span className="text-[11px] font-normal text-text-muted">
                               /{p.baseUnit}
                             </span>
-                          </>
-                        )}
-                      </div>
-                      {!isNegotiableMode && p.wholesaleTiers.length > 0 && (
-                        <div className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-success">
-                          <Layers className="h-3 w-3" />
-                          <span>
-                            Grosir {p.wholesaleTiers[0].minQty}+ @{" "}
-                            {formatRupiah(p.wholesaleTiers[0].unitPriceIdr)}
-                          </span>
-                        </div>
+                          </div>
+                          {p.wholesaleTiers.length > 0 && (
+                            <div className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-success">
+                              <Layers className="h-3 w-3" />
+                              <span>
+                                Grosir {p.wholesaleTiers[0].minQty}+ @{" "}
+                                {formatRupiah(p.wholesaleTiers[0].unitPriceIdr)}
+                              </span>
+                            </div>
+                          )}
+                        </>
                       )}
                     </button>
 
@@ -670,9 +667,7 @@ export function PosPage() {
                             className="rounded-sm border border-border bg-bg px-1.5 py-0.5 text-[10px] font-medium text-text hover:border-accent hover:text-accent"
                           >
                             +{u.unitName}
-                            {isNegotiableMode && u.sellPriceIdr === 0
-                              ? ""
-                              : ` (${formatRupiah(u.sellPriceIdr)})`}
+                            {isNegotiableMode ? "" : ` (${formatRupiah(u.sellPriceIdr)})`}
                           </button>
                         ))}
                       </div>
