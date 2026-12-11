@@ -24,6 +24,7 @@ export const DEMO_OUTLETS: Outlet[] = [
     receiptHeader: "Selamat Datang di Toko Sejahtera",
     receiptFooter: "Terima kasih atas kunjungan Anda!",
     telegramChatId: "",
+    pricingMode: "negotiable",
   },
   {
     id: "outlet-demo-2",
@@ -36,6 +37,7 @@ export const DEMO_OUTLETS: Outlet[] = [
     receiptHeader: "Minimarket Cabang Barat",
     receiptFooter: "Barang belanjaan yang sudah dibeli harap dicek kembali.",
     telegramChatId: "",
+    pricingMode: "negotiable",
   },
 ];
 

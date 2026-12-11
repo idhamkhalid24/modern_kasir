@@ -44,6 +44,7 @@ import type {
   Outlet,
   PaymentEntry,
   PaymentMethod,
+  PricingMode,
   Product,
   Promo,
   RuntimeIntegrations,
@@ -59,6 +60,7 @@ import {
   findProductByBarcode,
   generateInvoiceNo,
   generateUuid,
+  normalizeCartForPricingMode,
 } from "../utils/pricing";
 import {
   aggregateRestoredStockByProduct,
@@ -134,7 +136,7 @@ interface PosContextValue {
   addToCart: (product: Product, unitId?: string | "base", qty?: number) => void;
   updateCartItem: (
     lineId: string,
-    patch: { qty?: number; unitId?: string | "base"; customUnitPriceIdr?: number; discountIdr?: number },
+    patch: { qty?: number; unitId?: string | "base"; customUnitPriceIdr?: number | null; discountIdr?: number },
   ) => void;
   removeCartItem: (lineId: string) => void;
   clearCart: () => void;
@@ -221,6 +223,28 @@ interface PosContextValue {
 
 const PosContext = createContext<PosContextValue | null>(null);
 
+function mapOutletRow(
+  o: Record<string, unknown>,
+  fallbackPricingMode: PricingMode = "negotiable",
+): Outlet {
+  const rawMode = o.pricing_mode;
+  const pricingMode: PricingMode =
+    rawMode === "fixed" || rawMode === "negotiable" ? rawMode : fallbackPricingMode;
+  return {
+    id: String(o.id),
+    name: String(o.name || "Toko Utama"),
+    code: String(o.code || "OUTLET-01"),
+    address: String(o.address || ""),
+    phone: String(o.phone || ""),
+    city: String(o.city || ""),
+    taxRateBps: Number(o.tax_rate_bps || 0),
+    receiptHeader: String(o.receipt_header || ""),
+    receiptFooter: String(o.receipt_footer || ""),
+    telegramChatId: String(o.telegram_chat_id || ""),
+    pricingMode,
+  };
+}
+
 export function PosProvider({ children }: { children: React.ReactNode }) {
   const [brand, setBrand] = useState<BrandConfig>(DEFAULT_BRAND_CONFIG);
   const [deviceInfo, setDeviceInfo] = useState<AndroidDeviceInfo>(() => getAndroidDeviceInfo());
@@ -241,6 +265,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
 
   const [outlets, setOutlets] = useState<Outlet[]>(DEMO_OUTLETS);
   const [activeOutletId, setActiveOutletId] = useState<string>(DEMO_OUTLETS[0].id);
+  const outletPricingModesRef = useRef<Record<string, PricingMode>>({});
   const activeOutlet = useMemo(
     () => outlets.find((o) => o.id === activeOutletId) || outlets[0],
     [outlets, activeOutletId],
@@ -318,6 +343,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         savedVoids,
         savedAttendances,
         savedEmployees,
+        savedOutletModes,
       ] = await Promise.all([
         idbGet<Partial<RuntimeIntegrations>>("integrations", {}),
         idbGet<Employee | null>("currentUser", null),
@@ -335,8 +361,16 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         idbGet<VoidRequest[]>("voidRequests", DEMO_VOID_REQUESTS),
         idbGet<AttendanceRecord[]>("attendances", DEMO_ATTENDANCES),
         idbGet<Employee[]>("employees", DEMO_EMPLOYEES),
+        idbGet<Record<string, PricingMode>>("outletPricingModes", {}),
       ]);
       if (!alive) return;
+      outletPricingModesRef.current = savedOutletModes;
+      setOutlets((prev) =>
+        prev.map((o) => ({
+          ...o,
+          pricingMode: savedOutletModes[o.id] || o.pricingMode,
+        })),
+      );
       setRuntimeOverrides(savedOverrides);
       setCurrentUser(savedUser);
       setProducts(savedProducts);
@@ -469,6 +503,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     async (outletId: string) => {
       if (!supabase) return;
       const [
+        outletRes,
         catsRes,
         prodsRes,
         unitsRes,
@@ -481,6 +516,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         profRes,
         attRes,
       ] = await Promise.all([
+        supabase.from("outlets").select("*").eq("id", outletId).maybeSingle(),
         supabase.from("categories").select("*").eq("outlet_id", outletId).order("sort_order"),
         supabase.from("products").select("*").eq("outlet_id", outletId).order("name"),
         supabase.from("product_units").select("*").eq("outlet_id", outletId),
@@ -513,6 +549,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           .order("created_at", { ascending: false })
           .limit(30),
       ]);
+
+      if (outletRes.data) {
+        const o = outletRes.data as Record<string, unknown>;
+        const mapped = mapOutletRow(o, outletPricingModesRef.current[String(o.id)] || "negotiable");
+        setOutlets((prev) => prev.map((item) => (item.id === mapped.id ? mapped : item)));
+      }
 
       if (catsRes.data) {
         setCategories(
@@ -776,18 +818,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (outletRows && outletRows.length > 0) {
-        const mappedOutlets: Outlet[] = outletRows.map((o) => ({
-          id: o.id,
-          name: o.name,
-          code: o.code,
-          address: o.address || "",
-          phone: o.phone || "",
-          city: o.city || "",
-          taxRateBps: o.tax_rate_bps || 0,
-          receiptHeader: o.receipt_header || "",
-          receiptFooter: o.receipt_footer || "",
-          telegramChatId: o.telegram_chat_id || "",
-        }));
+        const mappedOutlets: Outlet[] = outletRows.map((o) =>
+          mapOutletRow(
+            o as Record<string, unknown>,
+            outletPricingModesRef.current[String(o.id)] || "negotiable",
+          ),
+        );
         const primaryOutlet = mappedOutlets[0];
         setOutlets(mappedOutlets);
         setActiveOutletId(primaryOutlet.id);
@@ -917,6 +953,11 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       .on("postgres_changes", { event: "*", schema: "public", table: "customers", filter }, scheduleSync)
       .on("postgres_changes", { event: "*", schema: "public", table: "promos", filter }, scheduleSync)
       .on("postgres_changes", { event: "*", schema: "public", table: "profiles", filter }, scheduleSync)
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "outlets", filter: `id=eq.${activeOutlet.id}` },
+        scheduleSync,
+      )
       .on(
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "payments", filter },
@@ -1082,27 +1123,59 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
 
   const updateOutlet = useCallback(
     async (patch: Partial<Outlet>) => {
+      const nextPricingMode = patch.pricingMode ?? activeOutlet.pricingMode;
+      if (patch.pricingMode) {
+        const nextModes = { ...outletPricingModesRef.current, [activeOutlet.id]: patch.pricingMode };
+        outletPricingModesRef.current = nextModes;
+        void idbSet("outletPricingModes", nextModes);
+      }
+
       setOutlets((prev) =>
         prev.map((o) => (o.id === activeOutlet.id ? { ...o, ...patch } : o)),
       );
+      if (nextPricingMode === "fixed") {
+        setCart((prev) => normalizeCartForPricingMode(prev, products, "fixed"));
+      }
+
       if (supabase && supabaseUserId) {
-        await supabase
+        const basePayload = {
+          name: patch.name ?? activeOutlet.name,
+          address: patch.address ?? activeOutlet.address,
+          phone: patch.phone ?? activeOutlet.phone,
+          city: patch.city ?? activeOutlet.city,
+          tax_rate_bps: patch.taxRateBps ?? activeOutlet.taxRateBps,
+          receipt_header: patch.receiptHeader ?? activeOutlet.receiptHeader,
+          receipt_footer: patch.receiptFooter ?? activeOutlet.receiptFooter,
+          telegram_chat_id: patch.telegramChatId ?? activeOutlet.telegramChatId,
+        };
+        const { error } = await supabase
           .from("outlets")
-          .update({
-            name: patch.name ?? activeOutlet.name,
-            address: patch.address ?? activeOutlet.address,
-            phone: patch.phone ?? activeOutlet.phone,
-            city: patch.city ?? activeOutlet.city,
-            tax_rate_bps: patch.taxRateBps ?? activeOutlet.taxRateBps,
-            receipt_header: patch.receiptHeader ?? activeOutlet.receiptHeader,
-            receipt_footer: patch.receiptFooter ?? activeOutlet.receiptFooter,
-            telegram_chat_id: patch.telegramChatId ?? activeOutlet.telegramChatId,
-          })
+          .update({ ...basePayload, pricing_mode: nextPricingMode })
           .eq("id", activeOutlet.id);
+
+        if (error) {
+          const msg = error.message || "";
+          if (msg.includes("pricing_mode")) {
+            // Fallback bila kolom pricing_mode belum ditambahkan lewat SQL migration
+            const retry = await supabase
+              .from("outlets")
+              .update(basePayload)
+              .eq("id", activeOutlet.id);
+            if (!retry.error) {
+              notify(
+                "warning",
+                "Pengaturan tersimpan di perangkat ini. Jalankan migrasi pricing_mode di Supabase agar mode harga sinkron ke semua kasir.",
+              );
+              return;
+            }
+          }
+          notify("danger", `Gagal memperbarui data outlet: ${msg}`);
+          return;
+        }
       }
       notify("success", "Data outlet diperbarui");
     },
-    [supabase, supabaseUserId, activeOutlet, notify],
+    [supabase, supabaseUserId, activeOutlet, products, notify],
   );
 
   const saveEmployee = useCallback(
@@ -1260,6 +1333,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     [supabase, supabaseUserId, notify],
   );
 
+  useEffect(() => {
+    if (activeOutlet.pricingMode === "fixed") {
+      setCart((prev) => normalizeCartForPricingMode(prev, products, "fixed"));
+    }
+  }, [activeOutlet.pricingMode, products]);
+
   // Cart & Barcode Engine
   const addToCart = useCallback(
     (product: Product, unitId: string | "base" = "base", qtyToAdd = 1) => {
@@ -1270,7 +1349,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           const nextQty = existing.qty + qtyToAdd;
           const updated = buildCartLine(product, unitId, nextQty, {
             discountIdr: existing.discountIdr,
-            customUnitPriceIdr: existing.isCustomPrice ? existing.unitPriceIdr : undefined,
+            customUnitPriceIdr:
+              activeOutlet.pricingMode === "negotiable" && existing.isCustomPrice
+                ? existing.unitPriceIdr
+                : undefined,
             existingLineId: lineId,
           });
           return prev.map((i) => (i.lineId === lineId ? updated : i));
@@ -1278,7 +1360,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         return [...prev, buildCartLine(product, unitId, qtyToAdd, { existingLineId: lineId })];
       });
     },
-    [],
+    [activeOutlet.pricingMode],
   );
 
   const addBarcodeToCart = useCallback(
@@ -1301,7 +1383,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const updateCartItem = useCallback(
     (
       lineId: string,
-      patch: { qty?: number; unitId?: string | "base"; customUnitPriceIdr?: number; discountIdr?: number },
+      patch: {
+        qty?: number;
+        unitId?: string | "base";
+        customUnitPriceIdr?: number | null;
+        discountIdr?: number;
+      },
     ) => {
       setCart((prev) =>
         prev
@@ -1312,23 +1399,30 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             const targetUnitId = patch.unitId ?? item.unitId;
             const targetQty = patch.qty ?? item.qty;
             if (targetQty <= 0) return null;
+
+            let customUnitPriceIdr: number | undefined;
+            if (activeOutlet.pricingMode === "negotiable") {
+              if (patch.customUnitPriceIdr === null) {
+                customUnitPriceIdr = undefined;
+              } else if (patch.customUnitPriceIdr !== undefined) {
+                customUnitPriceIdr = patch.customUnitPriceIdr;
+              } else if (patch.unitId && patch.unitId !== item.unitId) {
+                customUnitPriceIdr = undefined;
+              } else if (item.isCustomPrice) {
+                customUnitPriceIdr = item.unitPriceIdr;
+              }
+            }
+
             return buildCartLine(product, targetUnitId, targetQty, {
               discountIdr: patch.discountIdr ?? item.discountIdr,
-              customUnitPriceIdr:
-                patch.customUnitPriceIdr !== undefined
-                  ? patch.customUnitPriceIdr
-                  : patch.unitId && patch.unitId !== item.unitId
-                    ? undefined
-                    : item.isCustomPrice
-                      ? item.unitPriceIdr
-                      : undefined,
+              customUnitPriceIdr,
               existingLineId: `${product.id}::${targetUnitId}`,
             });
           })
           .filter((x): x is CartItem => x !== null),
       );
     },
-    [products],
+    [products, activeOutlet.pricingMode],
   );
 
   const removeCartItem = useCallback((lineId: string) => {
@@ -1376,12 +1470,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     (holdId: string) => {
       const target = holdOrders.find((h) => h.id === holdId);
       if (!target) return;
-      setCart(target.items);
+      setCart(normalizeCartForPricingMode(target.items, products, activeOutlet.pricingMode));
       setSelectedCustomerId(target.customerId || null);
       setHoldOrders((prev) => prev.filter((h) => h.id !== holdId));
       notify("info", `Melanjutkan ${target.label}`);
     },
-    [holdOrders, notify],
+    [holdOrders, products, activeOutlet.pricingMode, notify],
   );
 
   // Shifts

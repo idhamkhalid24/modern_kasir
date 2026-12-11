@@ -1,4 +1,4 @@
-import type { CartItem, Product, Promo } from "../types/pos";
+import type { CartItem, PricingMode, Product, Promo } from "../types/pos";
 
 export function formatRupiah(amount: number): string {
   const rounded = Math.round(amount || 0);
@@ -77,7 +77,7 @@ export function buildCartLine(
   if (options?.customUnitPriceIdr !== undefined && options.customUnitPriceIdr >= 0) {
     unitPriceIdr = Math.round(options.customUnitPriceIdr);
     isCustomPrice = true;
-    appliedTierLabel = "Harga Nego";
+    appliedTierLabel = "Harga Tawar";
   } else if (!selectedUnit && product.wholesaleTiers.length > 0) {
     const sortedTiers = [...product.wholesaleTiers].sort((a, b) => b.minQty - a.minQty);
     const matchedTier = sortedTiers.find((t) => safeQty >= t.minQty);
@@ -164,4 +164,24 @@ export function calculateCartTotals(
 
 export function calculateBaseStockDeduction(qty: number, conversionQty: number): number {
   return Math.round(qty * conversionQty * 1000) / 1000;
+}
+
+export function normalizeCartForPricingMode(
+  cart: CartItem[],
+  products: Product[],
+  pricingMode: PricingMode,
+): CartItem[] {
+  if (pricingMode !== "fixed") return cart;
+  let changed = false;
+  const next = cart.map((item) => {
+    if (!item.isCustomPrice) return item;
+    const product = products.find((p) => p.id === item.productId);
+    if (!product) return item;
+    changed = true;
+    return buildCartLine(product, item.unitId, item.qty, {
+      discountIdr: item.discountIdr,
+      existingLineId: item.lineId,
+    });
+  });
+  return changed ? next : cart;
 }

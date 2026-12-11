@@ -5,6 +5,7 @@ import {
   calculateBaseStockDeduction,
   calculateCartTotals,
   findProductByBarcode,
+  normalizeCartForPricingMode,
 } from "../utils/pricing";
 
 describe("Retail POS Pricing, Multi-Unit & Barcode Engine", () => {
@@ -58,5 +59,21 @@ describe("Retail POS Pricing, Multi-Unit & Barcode Engine", () => {
     expect(negoLine.isCustomPrice).toBe(true);
     expect(negoLine.unitPriceIdr).toBe(3000);
     expect(negoLine.subtotalIdr).toBe(15000);
+  });
+
+  it("resets custom negotiated prices back to catalog/wholesale prices when switched to fixed mode", () => {
+    const aqua = DEMO_PRODUCTS[0]; // sellPriceIdr: 3500, Grosir 6+: 3200
+    const negoLine = buildCartLine(aqua, "base", 6, { customUnitPriceIdr: 2900 });
+    expect(negoLine.isCustomPrice).toBe(true);
+    expect(negoLine.unitPriceIdr).toBe(2900);
+
+    const keptInNegotiable = normalizeCartForPricingMode([negoLine], DEMO_PRODUCTS, "negotiable");
+    expect(keptInNegotiable[0].isCustomPrice).toBe(true);
+    expect(keptInNegotiable[0].unitPriceIdr).toBe(2900);
+
+    const normalizedInFixed = normalizeCartForPricingMode([negoLine], DEMO_PRODUCTS, "fixed");
+    expect(normalizedInFixed[0].isCustomPrice).toBe(false);
+    expect(normalizedInFixed[0].unitPriceIdr).toBe(3200);
+    expect(normalizedInFixed[0].appliedTierLabel).toBe("Grosir 6+");
   });
 });

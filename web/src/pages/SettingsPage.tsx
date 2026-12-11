@@ -14,6 +14,7 @@ import {
   Smartphone,
 } from "lucide-react";
 import { usePos } from "../context/PosContext";
+import type { PricingMode } from "../types/pos";
 import { isAdminRole } from "../utils/roles";
 import {
   listBluetoothPrinters,
@@ -71,6 +72,18 @@ export function SettingsPage() {
   const [receiptHeader, setReceiptHeader] = useState(activeOutlet.receiptHeader);
   const [receiptFooter, setReceiptFooter] = useState(activeOutlet.receiptFooter);
   const [taxRatePct, setTaxRatePct] = useState(String(activeOutlet.taxRateBps / 100));
+  const [pricingMode, setPricingMode] = useState<PricingMode>(activeOutlet.pricingMode);
+
+  useEffect(() => {
+    setOutletName(activeOutlet.name);
+    setOutletAddr(activeOutlet.address);
+    setOutletPhone(activeOutlet.phone);
+    setTgChatId(activeOutlet.telegramChatId);
+    setReceiptHeader(activeOutlet.receiptHeader);
+    setReceiptFooter(activeOutlet.receiptFooter);
+    setTaxRatePct(String(activeOutlet.taxRateBps / 100));
+    setPricingMode(activeOutlet.pricingMode);
+  }, [activeOutlet]);
 
   const [printers, setPrinters] = useState<BluetoothPrinterDevice[]>(() => listBluetoothPrinters());
 
@@ -95,6 +108,7 @@ export function SettingsPage() {
       receiptHeader,
       receiptFooter,
       taxRateBps: Math.max(0, Math.round(Number(taxRatePct || 0) * 100)),
+      pricingMode,
     });
   };
 
@@ -355,6 +369,41 @@ export function SettingsPage() {
               onChange={(e) => setReceiptFooter(e.target.value)}
               className="w-full rounded-md border border-border px-3 py-2 text-xs"
             />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-text-muted">
+              Metode Harga Transaksi Kasir
+            </label>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setPricingMode("negotiable")}
+                className={`rounded-md border p-2.5 text-left transition ${
+                  pricingMode === "negotiable"
+                    ? "border-accent bg-teal-50 text-accent"
+                    : "border-border bg-bg text-text"
+                }`}
+              >
+                <div className="text-xs font-bold">Harga Tawar (Input Manual)</div>
+                <div className="mt-0.5 text-[11px] opacity-80">
+                  Kasir dapat menginput harga deal per item langsung saat transaksi.
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPricingMode("fixed")}
+                className={`rounded-md border p-2.5 text-left transition ${
+                  pricingMode === "fixed"
+                    ? "border-accent bg-teal-50 text-accent"
+                    : "border-border bg-bg text-text"
+                }`}
+              >
+                <div className="text-xs font-bold">Harga Pas (Sesuai Aplikasi)</div>
+                <div className="mt-0.5 text-[11px] opacity-80">
+                  Harga otomatis mengikuti katalog &amp; grosir, tidak bisa ditawar.
+                </div>
+              </button>
+            </div>
           </div>
           <button
             type="submit"

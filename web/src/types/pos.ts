@@ -32,6 +32,8 @@ export interface VersionManifest {
   changelog: string;
 }
 
+export type PricingMode = "negotiable" | "fixed";
+
 export interface Outlet {
   id: string;
   name: string;
@@ -43,6 +45,7 @@ export interface Outlet {
   receiptHeader: string;
   receiptFooter: string;
   telegramChatId: string;
+  pricingMode: PricingMode;
 }
 
 export interface Employee {
