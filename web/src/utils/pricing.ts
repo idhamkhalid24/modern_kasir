@@ -6,6 +6,19 @@ export function formatRupiah(amount: number): string {
   return `${sign}Rp ${Math.abs(rounded).toLocaleString("id-ID")}`;
 }
 
+/** Extract non-negative integer value from a Rupiah text input (e.g. "Rp 50.000" -> 50000). */
+export function parseRupiahDigits(raw: string): number {
+  const digits = String(raw || "").replace(/[^0-9]/g, "");
+  return digits ? Number(digits) : 0;
+}
+
+/** Format raw digit/Rupiah input into "Rp 50.000" or "" when empty/zero. */
+export function formatRupiahInput(raw: string | number): string {
+  const numeric = typeof raw === "number" ? Math.round(raw) : parseRupiahDigits(raw);
+  if (!Number.isFinite(numeric) || numeric <= 0) return "";
+  return formatRupiah(numeric);
+}
+
 export function formatQty(qty: number): string {
   return Number.isInteger(qty) ? String(qty) : qty.toFixed(2).replace(/\.?0+$/, "");
 }

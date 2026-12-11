@@ -6,7 +6,9 @@ import {
   calculateCartTotals,
   computeNegotiatedCheckoutAmounts,
   findProductByBarcode,
+  formatRupiahInput,
   normalizeCartForPricingMode,
+  parseRupiahDigits,
   sortProductsByBestSeller,
 } from "../utils/pricing";
 import type { Transaction } from "../types/pos";
@@ -166,5 +168,14 @@ describe("Retail POS Pricing, Multi-Unit & Barcode Engine", () => {
     expect(ranked[0].isBestSeller).toBe(true);
     expect(ranked.find((r) => r.product.id === DEMO_PRODUCTS[1].id)?.soldQty).toBe(0);
     expect(ranked.find((r) => r.product.id === DEMO_PRODUCTS[1].id)?.isBestSeller).toBe(false);
+  });
+
+  it("parses and formats live Rupiah input strings cleanly", () => {
+    expect(parseRupiahDigits("Rp 50.000")).toBe(50000);
+    expect(parseRupiahDigits("abc")).toBe(0);
+    expect(formatRupiahInput("50000")).toBe("Rp 50.000");
+    expect(formatRupiahInput("Rp 125.500abc")).toBe("Rp 125.500");
+    expect(formatRupiahInput("")).toBe("");
+    expect(formatRupiahInput(0)).toBe("");
   });
 });

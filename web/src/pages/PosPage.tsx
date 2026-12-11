@@ -1,31 +1,31 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
+  Banknote,
   Barcode,
   Camera,
-  Check,
   KeyRound,
+  Landmark,
   Layers,
   Lock,
   LogOut,
   MapPin,
   Minus,
-  PauseCircle,
   Plus,
+  QrCode,
   RefreshCw,
   Search,
   Send,
   ShoppingBag,
   Star,
-  Tag,
   Trash2,
   Unlock,
-  User,
   Wallet,
   X,
 } from "lucide-react";
 import { usePos } from "../context/PosContext";
 import { getDeviceGpsCoordinates } from "../services/androidBridge";
-import type { PaymentEntry, PaymentMethod, Product, Transaction } from "../types/pos";
+import type { PaymentEntry, Product, Transaction } from "../types/pos";
 import {
   formatDateKeyId,
   validateAttendanceLocation,
@@ -34,6 +34,8 @@ import {
   computeNegotiatedCheckoutAmounts,
   formatQty,
   formatRupiah,
+  formatRupiahInput,
+  parseRupiahDigits,
   sortProductsByBestSeller,
 } from "../utils/pricing";
 
@@ -61,17 +63,6 @@ export function PosPage() {
     updateCartItem,
     removeCartItem,
     clearCart,
-    holdOrders,
-    holdCurrentCart,
-    resumeHoldOrder,
-    customers,
-    selectedCustomerId,
-    setSelectedCustomerId,
-    promos,
-    selectedPromoId,
-    setSelectedPromoId,
-    manualDiscountIdr,
-    setManualDiscountIdr,
     checkoutCart,
     transactionGate,
     clockAttendance,
@@ -85,8 +76,6 @@ export function PosPage() {
   const [barcodeInput, setBarcodeInput] = useState("");
   const [activeCategory, setActiveCategory] = useState<string>("all");
   const [scannerOpen, setScannerOpen] = useState(false);
-  const [mobileCartOpen, setMobileCartOpen] = useState(false);
-  const [holdModalOpen, setHoldModalOpen] = useState(false);
   const [payModalOpen, setPayModalOpen] = useState(false);
   const isNegotiableMode = activeOutlet.pricingMode === "negotiable";
 
@@ -162,50 +151,29 @@ export function PosPage() {
   };
 
   // Payment modal state
-  const [payMethod, setPayMethod] = useState<PaymentMethod>("cash");
+  const [payStep, setPayStep] = useState<"nominal" | "method">("nominal");
   const [dealTotalStr, setDealTotalStr] = useState("");
   const [cashReceivedStr, setCashReceivedStr] = useState("");
-  const [cashTouched, setCashTouched] = useState(false);
-  const [splitCashStr, setSplitCashStr] = useState("");
-  const [payNotes, setPayNotes] = useState("");
   const [submittingPay, setSubmittingPay] = useState(false);
 
-  const selectedPromo = useMemo(
-    () => promos.find((p) => p.id === selectedPromoId) || null,
-    [promos, selectedPromoId],
-  );
+  const dealTotalNum = useMemo(() => parseRupiahDigits(dealTotalStr), [dealTotalStr]);
+  const cashReceivedNum = useMemo(() => parseRupiahDigits(cashReceivedStr), [cashReceivedStr]);
 
   const paymentTotals = useMemo(() => {
     if (!isNegotiableMode) return cartTotals;
     return computeNegotiatedCheckoutAmounts(
-      Number(dealTotalStr || 0),
+      dealTotalNum,
       activeOutlet.taxRateBps,
-      manualDiscountIdr,
-      selectedPromo,
+      0,
+      null,
       cartTotals.itemCount,
     );
-  }, [
-    isNegotiableMode,
-    dealTotalStr,
-    activeOutlet.taxRateBps,
-    manualDiscountIdr,
-    selectedPromo,
-    cartTotals,
-  ]);
-
-  useEffect(() => {
-    if (payModalOpen && isNegotiableMode && !cashTouched) {
-      setCashReceivedStr(paymentTotals.totalIdr > 0 ? String(paymentTotals.totalIdr) : "");
-    }
-  }, [payModalOpen, isNegotiableMode, cashTouched, paymentTotals.totalIdr]);
+  }, [isNegotiableMode, dealTotalNum, activeOutlet.taxRateBps, cartTotals]);
 
   const preparePaymentModal = () => {
-    setPayMethod("cash");
+    setPayStep("nominal");
     setDealTotalStr("");
-    setCashTouched(false);
-    setCashReceivedStr(isNegotiableMode ? "" : String(cartTotals.totalIdr));
-    setSplitCashStr("0");
-    setPayNotes("");
+    setCashReceivedStr("");
     setPayModalOpen(true);
   };
 
@@ -221,20 +189,36 @@ export function PosPage() {
     preparePaymentModal();
   };
 
-  const handleConfirmPayment = async () => {
-    if (isNegotiableMode && Number(dealTotalStr || 0) <= 0) {
+  const handleProceedToMethodStep = () => {
+    if (isNegotiableMode && dealTotalNum <= 0) {
       notify("warning", "Masukkan total harga transaksi terlebih dahulu");
+      return;
+    }
+    if (paymentTotals.totalIdr <= 0) {
+      notify("warning", "Total transaksi harus lebih dari Rp 0");
+      return;
+    }
+    setPayStep("method");
+  };
+
+  const handleSelectPaymentMethod = async (
+    selectedMethod: "cash" | "transfer" | "midtrans_qris",
+  ) => {
+    if (isNegotiableMode && dealTotalNum <= 0) {
+      notify("warning", "Masukkan total harga transaksi terlebih dahulu");
+      setPayStep("nominal");
       return;
     }
     const total = paymentTotals.totalIdr;
     const payments: PaymentEntry[] = [];
 
-    if (payMethod === "cash") {
-      const paid = Number(cashReceivedStr || 0);
-      if (paid < total) {
-        notify("warning", "Nominal uang tunai kurang dari total tagihan");
+    if (selectedMethod === "cash") {
+      if (cashReceivedNum > 0 && cashReceivedNum < total) {
+        notify("warning", "Nominal uang diterima kurang dari total tagihan");
+        setPayStep("nominal");
         return;
       }
+      const paid = cashReceivedNum > 0 ? cashReceivedNum : total;
       payments.push({
         provider: "cash",
         amountIdr: total,
@@ -242,7 +226,7 @@ export function PosPage() {
         changeIdr: paid - total,
         status: "settled",
       });
-    } else if (payMethod === "transfer") {
+    } else if (selectedMethod === "transfer") {
       payments.push({
         provider: "transfer",
         amountIdr: total,
@@ -250,30 +234,9 @@ export function PosPage() {
         changeIdr: 0,
         status: "settled",
       });
-    } else if (payMethod === "split") {
-      const splitCash = Math.max(0, Math.min(total, Number(splitCashStr || 0)));
-      const nonCash = total - splitCash;
-      if (splitCash > 0) {
-        payments.push({
-          provider: "cash",
-          amountIdr: splitCash,
-          paidIdr: splitCash,
-          changeIdr: 0,
-          status: "settled",
-        });
-      }
-      if (nonCash > 0) {
-        payments.push({
-          provider: "transfer",
-          amountIdr: nonCash,
-          paidIdr: nonCash,
-          changeIdr: 0,
-          status: "settled",
-        });
-      }
     } else {
       payments.push({
-        provider: payMethod === "midtrans_qris" ? "midtrans_qris" : "midtrans_snap",
+        provider: "midtrans_qris",
         amountIdr: total,
         paidIdr: total,
         changeIdr: 0,
@@ -283,13 +246,11 @@ export function PosPage() {
 
     setSubmittingPay(true);
     const res = await checkoutCart({
-      paymentMethod: payMethod,
+      paymentMethod: selectedMethod,
       payments,
-      notes: payNotes,
-      midtransType: payMethod === "midtrans_qris" ? "qris" : "snap",
-      negotiatedSubtotalIdr: isNegotiableMode
-        ? Math.max(0, Math.round(Number(dealTotalStr || 0)))
-        : undefined,
+      notes: "",
+      midtransType: selectedMethod === "midtrans_qris" ? "qris" : undefined,
+      negotiatedSubtotalIdr: isNegotiableMode ? dealTotalNum : undefined,
     });
     setSubmittingPay(false);
 
@@ -299,9 +260,8 @@ export function PosPage() {
     }
 
     setPayModalOpen(false);
-    setMobileCartOpen(false);
 
-    if (payMethod === "midtrans_qris" || payMethod === "midtrans_snap") {
+    if (selectedMethod === "midtrans_qris") {
       setMidtransState({
         transaction: res.transaction,
         orderId: res.midtransData?.orderId,
@@ -320,7 +280,7 @@ export function PosPage() {
       <div className="flex items-center justify-between border-b border-border px-4 py-3">
         <div className="flex items-center gap-2">
           <ShoppingBag className="h-4 w-4 text-accent" />
-          <span className="font-bold text-text">Keranjang ({formatQty(cartTotals.itemCount)})</span>
+          <span className="font-bold text-text">Barang ({formatQty(cartTotals.itemCount)})</span>
           <span
             className={`rounded-pill px-2 py-0.5 text-[10px] font-bold ${
               isNegotiableMode
@@ -331,83 +291,16 @@ export function PosPage() {
             {isNegotiableMode ? "Harga Tawar" : "Harga Pas"}
           </span>
         </div>
-        <div className="flex items-center gap-1.5">
-          {holdOrders.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setHoldModalOpen(true)}
-              className="rounded-md border border-border bg-bg px-2.5 py-1 text-xs font-semibold text-text"
-            >
-              Antrian ({holdOrders.length})
-            </button>
-          )}
-          {cart.length > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={() => holdCurrentCart()}
-                title="Simpan sementara"
-                className="rounded-md border border-border p-1.5 text-text-muted hover:bg-bg hover:text-text"
-              >
-                <PauseCircle className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  clearCart();
-                  setMobileCartOpen(false);
-                }}
-                title="Kosongkan keranjang"
-                className="rounded-md border border-border p-1.5 text-text-muted hover:bg-red-50 hover:text-danger"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
-            </>
-          )}
+        {cart.length > 0 && (
           <button
             type="button"
-            onClick={() => setMobileCartOpen(false)}
-            className="rounded-md p-1 text-text-muted lg:hidden"
+            onClick={() => clearCart()}
+            title="Kosongkan daftar"
+            className="rounded-md border border-border p-1.5 text-text-muted hover:bg-red-50 hover:text-danger"
           >
-            <X className="h-5 w-5" />
+            <Trash2 className="h-4 w-4" />
           </button>
-        </div>
-      </div>
-
-      {/* Pelanggan & Promo */}
-      <div className="grid grid-cols-2 gap-2 border-b border-border bg-bg/50 px-3 py-2">
-        <div className="flex items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-1.5">
-          <User className="h-3.5 w-3.5 shrink-0 text-text-muted" />
-          <select
-            value={selectedCustomerId || ""}
-            onChange={(e) => setSelectedCustomerId(e.target.value || null)}
-            className="w-full bg-transparent text-xs font-medium text-text focus:outline-none"
-          >
-            <option value="">Pelanggan Umum</option>
-            {customers.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.points} pt)
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="flex items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-1.5">
-          <Tag className="h-3.5 w-3.5 shrink-0 text-text-muted" />
-          <select
-            value={selectedPromoId || ""}
-            onChange={(e) => setSelectedPromoId(e.target.value || null)}
-            className="w-full bg-transparent text-xs font-medium text-text focus:outline-none"
-          >
-            <option value="">Tanpa Promo</option>
-            {promos
-              .filter((p) => p.active)
-              .map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.code} - {p.name}
-                </option>
-              ))}
-          </select>
-        </div>
+        )}
       </div>
 
       {/* Items List */}
@@ -415,7 +308,7 @@ export function PosPage() {
         {cart.length === 0 ? (
           <div className="flex h-48 flex-col items-center justify-center text-center text-text-muted">
             <Barcode className="mb-2 h-10 w-10 opacity-30" />
-            <p className="text-sm font-medium">Belum ada barang di keranjang</p>
+            <p className="text-sm font-medium">Belum ada barang dipilih</p>
             <p className="text-xs">Scan barcode atau pilih produk di sebelah kiri</p>
           </div>
         ) : (
@@ -437,11 +330,6 @@ export function PosPage() {
                             {item.appliedTierLabel}
                           </span>
                         )}
-                        {item.savingsPerUnitIdr > 0 && (
-                          <span className="text-[10px] text-success">
-                            Hemat {formatRupiah(item.savingsPerUnitIdr * item.qty)}
-                          </span>
-                        )}
                       </div>
                     )}
                   </div>
@@ -455,7 +343,6 @@ export function PosPage() {
                 </div>
 
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                  {/* Multi-Satuan Selector */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {product && product.units.length > 0 ? (
                       <select
@@ -481,7 +368,6 @@ export function PosPage() {
                     )}
                   </div>
 
-                  {/* Qty Stepper + Subtotal (Subtotal hanya tampil di Harga Pas) */}
                   <div className="flex items-center gap-2">
                     <div className="flex items-center rounded-md border border-border bg-surface">
                       <button
@@ -524,53 +410,12 @@ export function PosPage() {
 
       {/* Footer Totals & Checkout */}
       <div className="border-t border-border bg-surface p-3.5">
-        <div className="mb-2 space-y-1 text-xs">
-          {!isNegotiableMode && (
-            <>
-              <div className="flex justify-between text-text-muted">
-                <span>Subtotal</span>
-                <span className="font-mono">{formatRupiah(cartTotals.subtotalIdr)}</span>
-              </div>
-              {cartTotals.totalSavingsIdr > 0 && (
-                <div className="flex justify-between text-success">
-                  <span>Hemat Harga Grosir</span>
-                  <span className="font-mono">-{formatRupiah(cartTotals.totalSavingsIdr)}</span>
-                </div>
-              )}
-            </>
-          )}
-          <div className="flex items-center justify-between text-text-muted">
-            <span>Diskon Nota</span>
-            <input
-              type="number"
-              min={0}
-              value={manualDiscountIdr || ""}
-              onChange={(e) => setManualDiscountIdr(Math.max(0, Number(e.target.value) || 0))}
-              placeholder="Rp 0"
-              className="w-28 rounded-sm border border-border px-2 py-0.5 text-right font-mono text-xs text-text"
-            />
+        {!isNegotiableMode && (
+          <div className="mb-2 flex justify-between text-base font-bold text-text">
+            <span>Total Harga</span>
+            <span className="font-mono text-accent">{formatRupiah(cartTotals.totalIdr)}</span>
           </div>
-          {!isNegotiableMode && (
-            <>
-              {cartTotals.promoDiscountIdr > 0 && (
-                <div className="flex justify-between text-success">
-                  <span>Diskon Promo</span>
-                  <span className="font-mono">-{formatRupiah(cartTotals.promoDiscountIdr)}</span>
-                </div>
-              )}
-              {cartTotals.taxIdr > 0 && (
-                <div className="flex justify-between text-text-muted">
-                  <span>Pajak</span>
-                  <span className="font-mono">{formatRupiah(cartTotals.taxIdr)}</span>
-                </div>
-              )}
-              <div className="flex justify-between border-t border-border pt-2 text-base font-bold text-text">
-                <span>TOTAL</span>
-                <span className="font-mono text-accent">{formatRupiah(cartTotals.totalIdr)}</span>
-              </div>
-            </>
-          )}
-        </div>
+        )}
 
         <button
           type="button"
@@ -581,7 +426,7 @@ export function PosPage() {
           <Wallet className="h-4 w-4" />
           <span>
             {isNegotiableMode
-              ? "Lanjut Pembayaran (Isi Total)"
+              ? "Bayar (Isi Total)"
               : `Bayar ${cart.length > 0 ? formatRupiah(cartTotals.totalIdr) : ""}`}
           </span>
         </button>
@@ -1065,17 +910,17 @@ export function PosPage() {
         {renderCartPanel()}
       </div>
 
-      {/* Floating Cart Button on Android/Mobile (< 1024px) */}
+      {/* Floating Action Bar on Android/Mobile (< 1024px) */}
       {cart.length > 0 && (
         <div className="fixed bottom-16 left-3 right-3 z-20 flex items-center gap-2 lg:hidden">
           <button
             type="button"
             onClick={() => {
               clearCart();
-              notify("info", "Keranjang dibatalkan");
+              notify("info", "Pesanan dibatalkan");
             }}
-            aria-label="Batalkan dan kosongkan keranjang"
-            title="Batalkan / Kosongkan keranjang"
+            aria-label="Batalkan dan kosongkan pesanan"
+            title="Batalkan / Kosongkan pesanan"
             className="flex h-12 shrink-0 items-center justify-center gap-1 rounded-lg border border-red-200 bg-surface px-3 text-xs font-bold text-danger shadow-pop active:scale-95"
           >
             <X className="h-4 w-4" />
@@ -1083,7 +928,7 @@ export function PosPage() {
           </button>
           <button
             type="button"
-            onClick={() => setMobileCartOpen(true)}
+            onClick={openPaymentModal}
             className="flex h-12 min-w-0 flex-1 items-center justify-between gap-2 rounded-lg bg-accent px-3.5 text-on-accent shadow-pop active:scale-[0.99]"
           >
             <div className="flex shrink-0 items-center gap-1.5">
@@ -1092,237 +937,210 @@ export function PosPage() {
             </div>
             <span className="truncate font-mono text-sm font-bold">
               {isNegotiableMode
-                ? "Buka Keranjang ->"
-                : `${formatRupiah(cartTotals.totalIdr)} · Buka ->`}
+                ? "Bayar ->"
+                : `${formatRupiah(cartTotals.totalIdr)} · Bayar ->`}
             </span>
           </button>
         </div>
-      )}
-
-      {/* Mobile Cart Sheet */}
-      {mobileCartOpen && (
-        <div className="fixed inset-0 z-50 bg-surface lg:hidden">{renderCartPanel()}</div>
       )}
 
       {/* Payment Modal */}
       {payModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-md rounded-lg bg-surface p-5 shadow-pop">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-lg font-bold text-text">Pembayaran</h2>
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-lg font-bold text-text">
+                {payStep === "nominal" ? "Pembayaran" : "Pilih Metode Pembayaran"}
+              </h2>
               <button
                 type="button"
+                disabled={submittingPay}
                 onClick={() => setPayModalOpen(false)}
-                className="rounded-md p-1 text-text-muted"
+                className="rounded-md p-1 text-text-muted disabled:opacity-40"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            {isNegotiableMode ? (
-              <div className="mb-4 space-y-2 rounded-md border border-border bg-bg p-3">
-                <label className="block text-xs font-semibold text-text-muted">
-                  Total Harga Transaksi (Rp)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  autoFocus
-                  value={dealTotalStr}
-                  onFocus={(e) => e.currentTarget.select()}
-                  onChange={(e) => setDealTotalStr(e.target.value)}
-                  placeholder="Masukkan total harga (misal: 50000)"
-                  className="w-full rounded-md border border-border-input bg-surface px-3 py-2 text-center font-mono text-xl font-bold text-accent focus:border-accent focus:outline-none"
-                />
-                {(paymentTotals.totalDiscountIdr > 0 || paymentTotals.taxIdr > 0) && (
-                  <div className="space-y-0.5 border-t border-border pt-2 text-xs">
-                    {paymentTotals.totalDiscountIdr > 0 && (
-                      <div className="flex justify-between text-success">
-                        <span>Diskon (Nota/Promo)</span>
-                        <span className="font-mono">
-                          -{formatRupiah(paymentTotals.totalDiscountIdr)}
-                        </span>
-                      </div>
-                    )}
+            {payStep === "nominal" ? (
+              <div className="space-y-4">
+                {isNegotiableMode ? (
+                  <div className="space-y-2 rounded-md border border-border bg-bg p-3">
+                    <label className="block text-xs font-semibold text-text-muted">
+                      Total Harga
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoFocus
+                      value={dealTotalStr}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setDealTotalStr(formatRupiahInput(e.target.value))}
+                      placeholder="Rp 0"
+                      className="w-full rounded-md border border-border-input bg-surface px-3 py-2.5 text-center font-mono text-xl font-bold text-accent focus:border-accent focus:outline-none"
+                    />
                     {paymentTotals.taxIdr > 0 && (
-                      <div className="flex justify-between text-text-muted">
-                        <span>Pajak</span>
-                        <span className="font-mono">{formatRupiah(paymentTotals.taxIdr)}</span>
+                      <div className="space-y-0.5 border-t border-border pt-2 text-xs">
+                        <div className="flex justify-between text-text-muted">
+                          <span>Pajak</span>
+                          <span className="font-mono">{formatRupiah(paymentTotals.taxIdr)}</span>
+                        </div>
+                        <div className="flex justify-between font-bold text-text">
+                          <span>Total Akhir</span>
+                          <span className="font-mono text-accent">
+                            {formatRupiah(paymentTotals.totalIdr)}
+                          </span>
+                        </div>
                       </div>
                     )}
-                    <div className="flex justify-between font-bold text-text">
-                      <span>Total Tagihan Akhir</span>
-                      <span className="font-mono text-accent">
-                        {formatRupiah(paymentTotals.totalIdr)}
-                      </span>
+                  </div>
+                ) : (
+                  <div className="rounded-md bg-bg p-3 text-center">
+                    <div className="text-xs text-text-muted">Total Harga</div>
+                    <div className="font-mono text-2xl font-bold text-accent">
+                      {formatRupiah(paymentTotals.totalIdr)}
                     </div>
                   </div>
                 )}
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-text-muted">
+                      Uang Diterima (opsional)
+                    </label>
+                    {cashReceivedNum > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCashReceivedStr("")}
+                        className="text-xs font-semibold text-text-muted hover:text-danger"
+                      >
+                        Kosongkan
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={cashReceivedStr}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => setCashReceivedStr(formatRupiahInput(e.target.value))}
+                    placeholder="Boleh kosong / Rp 0"
+                    className="w-full rounded-md border border-border-input bg-surface px-3 py-2.5 font-mono text-base font-bold text-text focus:border-accent focus:outline-none"
+                  />
+                  {paymentTotals.totalIdr > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        paymentTotals.totalIdr,
+                        Math.ceil(paymentTotals.totalIdr / 10000) * 10000,
+                        50000,
+                        100000,
+                      ]
+                        .filter((amt, idx, arr) => amt > 0 && (idx === 0 || arr.indexOf(amt) === idx))
+                        .map((amt, i) => (
+                          <button
+                            key={`${amt}-${i}`}
+                            type="button"
+                            onClick={() => setCashReceivedStr(formatRupiahInput(amt))}
+                            className="rounded-pill border border-border bg-bg px-2.5 py-1 font-mono text-xs font-semibold hover:border-accent"
+                          >
+                            {i === 0 ? "Uang Pas" : formatRupiah(amt)}
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                  <div
+                    className={`flex justify-between rounded-md px-3 py-2 text-sm font-bold ${
+                      cashReceivedNum > 0 && cashReceivedNum < paymentTotals.totalIdr
+                        ? "bg-amber-50 text-warning"
+                        : "bg-emerald-50 text-success"
+                    }`}
+                  >
+                    <span>
+                      {cashReceivedNum > 0 && cashReceivedNum < paymentTotals.totalIdr
+                        ? "Kurang"
+                        : "Kembalian"}
+                    </span>
+                    <span className="font-mono">
+                      {cashReceivedNum > 0 && cashReceivedNum < paymentTotals.totalIdr
+                        ? formatRupiah(paymentTotals.totalIdr - cashReceivedNum)
+                        : formatRupiah(
+                            cashReceivedNum > 0
+                              ? Math.max(0, cashReceivedNum - paymentTotals.totalIdr)
+                              : 0,
+                          )}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleProceedToMethodStep}
+                  className="flex w-full items-center justify-center gap-2 rounded-md bg-accent py-3 text-sm font-bold text-on-accent shadow-sm transition hover:opacity-95"
+                >
+                  <Wallet className="h-4 w-4" />
+                  <span>Bayar</span>
+                </button>
               </div>
             ) : (
-              <div className="mb-4 rounded-md bg-bg p-3 text-center">
-                <div className="text-xs text-text-muted">Total Tagihan</div>
-                <div className="font-mono text-2xl font-bold text-accent">
-                  {formatRupiah(paymentTotals.totalIdr)}
-                </div>
-              </div>
-            )}
-
-            <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {[
-                { id: "cash" as const, label: "Tunai" },
-                { id: "midtrans_qris" as const, label: "Midtrans QRIS" },
-                { id: "midtrans_snap" as const, label: "Midtrans Snap" },
-                { id: "transfer" as const, label: "Transfer Bank" },
-                { id: "split" as const, label: "Split Bill" },
-              ].map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setPayMethod(m.id)}
-                  className={`rounded-md border px-2.5 py-2 text-xs font-semibold ${
-                    payMethod === m.id
-                      ? "border-accent bg-teal-50 text-accent"
-                      : "border-border bg-surface text-text"
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-
-            {payMethod === "cash" && (
-              <div className="mb-4 space-y-2">
-                <label className="block text-xs font-medium text-text-muted">Uang Diterima</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={cashReceivedStr}
-                  onFocus={(e) => e.currentTarget.select()}
-                  onChange={(e) => {
-                    setCashTouched(true);
-                    setCashReceivedStr(e.target.value);
-                  }}
-                  placeholder="0"
-                  className="w-full rounded-md border border-border-input px-3 py-2 font-mono text-base font-bold"
-                />
-                <div className="flex flex-wrap gap-1.5">
-                  {[
-                    paymentTotals.totalIdr,
-                    ...(paymentTotals.totalIdr > 0
-                      ? [Math.ceil(paymentTotals.totalIdr / 10000) * 10000]
-                      : []),
-                    50000,
-                    100000,
-                  ]
-                    .filter((amt, idx, arr) => idx === 0 || (amt > 0 && arr.indexOf(amt) === idx))
-                    .map((amt, i) => (
-                      <button
-                        key={`${amt}-${i}`}
-                        type="button"
-                        onClick={() => {
-                          setCashTouched(i !== 0);
-                          setCashReceivedStr(String(amt));
-                        }}
-                        className="rounded-pill border border-border bg-bg px-2.5 py-1 font-mono text-xs font-semibold hover:border-accent"
-                      >
-                        {i === 0 ? "Uang Pas" : formatRupiah(amt)}
-                      </button>
-                    ))}
-                </div>
-                <div className="flex justify-between rounded-md bg-emerald-50 px-3 py-2 text-sm font-bold text-success">
-                  <span>Kembalian</span>
-                  <span className="font-mono">
-                    {formatRupiah(
-                      Math.max(0, Number(cashReceivedStr || 0) - paymentTotals.totalIdr),
-                    )}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {payMethod === "split" && (
-              <div className="mb-4 space-y-2 rounded-md border border-border bg-bg p-3 text-xs">
-                <div>
-                  <label className="mb-1 block font-medium text-text-muted">Bayar Tunai (Rp)</label>
-                  <input
-                    type="number"
-                    value={splitCashStr}
-                    onChange={(e) => setSplitCashStr(e.target.value)}
-                    className="w-full rounded-md border border-border-input bg-surface px-3 py-2 font-mono text-sm"
-                  />
-                </div>
-                <div className="flex justify-between font-semibold text-text">
-                  <span>Sisa Non-Tunai / Transfer:</span>
-                  <span className="font-mono">
-                    {formatRupiah(
-                      Math.max(0, paymentTotals.totalIdr - Math.max(0, Number(splitCashStr || 0))),
-                    )}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            <div className="mb-4">
-              <label className="mb-1 block text-xs font-medium text-text-muted">
-                Catatan Transaksi (opsional)
-              </label>
-              <input
-                value={payNotes}
-                onChange={(e) => setPayNotes(e.target.value)}
-                placeholder="Misal: titip di meja kasir"
-                className="w-full rounded-md border border-border px-3 py-2 text-sm"
-              />
-            </div>
-
-            <button
-              type="button"
-              disabled={submittingPay}
-              onClick={handleConfirmPayment}
-              className="flex w-full items-center justify-center gap-2 rounded-md bg-accent py-3 text-sm font-bold text-on-accent disabled:opacity-50"
-            >
-              <Check className="h-4 w-4" />
-              <span>{submittingPay ? "Memproses..." : "Selesaikan Pembayaran"}</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Held Orders Modal */}
-      {holdModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-lg bg-surface p-4 shadow-pop">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="font-bold text-text">Antrian Transaksi Tersimpan</h3>
-              <button type="button" onClick={() => setHoldModalOpen(false)}>
-                <X className="h-5 w-5 text-text-muted" />
-              </button>
-            </div>
-            <div className="space-y-2">
-              {holdOrders.map((h) => (
-                <div
-                  key={h.id}
-                  className="flex items-center justify-between rounded-md border border-border p-3"
-                >
-                  <div>
-                    <div className="text-sm font-semibold text-text">
-                      {h.label} ({h.customerName})
-                    </div>
-                    <div className="text-xs text-text-muted">{h.items.length} jenis produk</div>
+              <div className="space-y-4">
+                <div className="space-y-1.5 rounded-md border border-border bg-bg p-3 text-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-text-muted">Total Harga</span>
+                    <span className="font-mono text-lg font-bold text-accent">
+                      {formatRupiah(paymentTotals.totalIdr)}
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      resumeHoldOrder(h.id);
-                      setHoldModalOpen(false);
-                    }}
-                    className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-on-accent"
-                  >
-                    Lanjutkan
-                  </button>
+                  {cashReceivedNum > 0 && (
+                    <>
+                      <div className="flex items-center justify-between text-xs text-text-muted">
+                        <span>Uang Diterima</span>
+                        <span className="font-mono font-semibold text-text">
+                          {formatRupiah(cashReceivedNum)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs font-bold text-success">
+                        <span>Kembalian</span>
+                        <span className="font-mono">
+                          {formatRupiah(Math.max(0, cashReceivedNum - paymentTotals.totalIdr))}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
-              ))}
-            </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: "cash" as const, label: "Tunai", icon: Banknote },
+                    { id: "transfer" as const, label: "Transfer", icon: Landmark },
+                    { id: "midtrans_qris" as const, label: "QRIS", icon: QrCode },
+                  ].map((m) => {
+                    const Icon = m.icon;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        disabled={submittingPay}
+                        onClick={() => handleSelectPaymentMethod(m.id)}
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-4 text-sm font-bold text-text shadow-xs transition hover:border-accent hover:bg-teal-50 hover:text-accent active:scale-95 disabled:opacity-50"
+                      >
+                        <Icon className="h-5 w-5 text-accent" />
+                        <span>{m.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={submittingPay}
+                  onClick={() => setPayStep("nominal")}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-md border border-border bg-surface py-2.5 text-xs font-semibold text-text-muted hover:text-text disabled:opacity-40"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>{submittingPay ? "Memproses pembayaran..." : "Ubah Nominal"}</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
