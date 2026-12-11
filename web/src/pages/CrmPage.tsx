@@ -4,7 +4,7 @@ import { usePos } from "../context/PosContext";
 import { formatRupiah } from "../utils/pricing";
 
 export function CrmPage() {
-  const { customers, saveCustomer, promos, savePromo } = usePos();
+  const { customers, saveCustomer, promos, savePromo, confirmActionPin } = usePos();
 
   const [cName, setCName] = useState("");
   const [cPhone, setCPhone] = useState("");
@@ -16,9 +16,10 @@ export function CrmPage() {
   const [pValue, setPValue] = useState("10");
   const [pMin, setPMin] = useState("50000");
 
-  const handleAddCustomer = (e: React.FormEvent) => {
+  const handleAddCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!cName.trim()) return;
+    if (!(await confirmActionPin(`Simpan pelanggan ${cName.trim()}`))) return;
     saveCustomer({
       name: cName.trim(),
       phone: cPhone.trim(),
@@ -30,9 +31,10 @@ export function CrmPage() {
     setCPhone("");
   };
 
-  const handleAddPromo = (e: React.FormEvent) => {
+  const handleAddPromo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pCode.trim() || !pName.trim()) return;
+    if (!(await confirmActionPin(`Simpan promo ${pCode.trim().toUpperCase()}`))) return;
     savePromo({
       code: pCode.trim().toUpperCase(),
       name: pName.trim(),

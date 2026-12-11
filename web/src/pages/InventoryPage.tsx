@@ -13,6 +13,7 @@ export function InventoryPage() {
     stockMovements,
     recordStockOpname,
     recordSupplierPurchase,
+    confirmActionPin,
     activeOutlet,
   } = usePos();
 
@@ -81,6 +82,10 @@ export function InventoryPage() {
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    const label = editingProduct
+      ? `Simpan perubahan produk ${fName.trim() || editingProduct.name}`
+      : `Tambah produk baru ${fName.trim()}`;
+    if (!(await confirmActionPin(label))) return;
     await saveProduct({
       id: editingProduct?.id,
       outletId: activeOutlet.id,
@@ -98,6 +103,11 @@ export function InventoryPage() {
       wholesaleTiers: fTiers,
     });
     setModalOpen(false);
+  };
+
+  const handleDeleteProduct = async (prod: Product) => {
+    if (!(await confirmActionPin(`Hapus produk ${prod.name}`))) return;
+    await deleteProduct(prod.id);
   };
 
   const filteredProducts = useMemo(() => {
@@ -226,7 +236,7 @@ export function InventoryPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => deleteProduct(p.id)}
+                    onClick={() => handleDeleteProduct(p)}
                     className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-red-200 bg-red-50 py-1.5 text-xs font-semibold text-danger"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -302,7 +312,7 @@ export function InventoryPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => deleteProduct(p.id)}
+                            onClick={() => handleDeleteProduct(p)}
                             className="rounded-md border border-red-200 p-1.5 text-danger hover:bg-red-50"
                           >
                             <Trash2 className="h-4 w-4" />
@@ -325,6 +335,7 @@ export function InventoryPage() {
             onSubmit={async (e) => {
               e.preventDefault();
               if (!opnameProdId) return;
+              if (!(await confirmActionPin("Simpan penyesuaian Stock Opname"))) return;
               await recordStockOpname(opnameProdId, Number(opnameQty || 0), opnameNote);
               setOpnameNote("");
             }}
@@ -387,6 +398,7 @@ export function InventoryPage() {
             onSubmit={async (e) => {
               e.preventDefault();
               if (!poProdId) return;
+              if (!(await confirmActionPin("Simpan barang masuk supplier"))) return;
               await recordSupplierPurchase({
                 supplierName: poSupplier,
                 invoiceNo: poInvoice,

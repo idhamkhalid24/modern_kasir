@@ -10,6 +10,7 @@ import {
   Plus,
   Search,
   ShoppingBag,
+  Star,
   Tag,
   Trash2,
   User,
@@ -21,13 +22,19 @@ import { MidtransModal } from "../components/MidtransModal";
 import { ReceiptModal } from "../components/ReceiptModal";
 import { usePos } from "../context/PosContext";
 import type { PaymentEntry, PaymentMethod, Product, Transaction } from "../types/pos";
-import { computeNegotiatedCheckoutAmounts, formatQty, formatRupiah } from "../utils/pricing";
+import {
+  computeNegotiatedCheckoutAmounts,
+  formatQty,
+  formatRupiah,
+  sortProductsByBestSeller,
+} from "../utils/pricing";
 
 export function PosPage() {
   const {
     activeOutlet,
     categories,
     products,
+    transactions,
     cart,
     cartTotals,
     addToCart,
@@ -49,6 +56,7 @@ export function PosPage() {
     activeShift,
     openShift,
     checkoutCart,
+    confirmActionPin,
     notify,
   } = usePos();
 
@@ -86,10 +94,18 @@ export function PosPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  const rankedProducts = useMemo(
+    () =>
+      sortProductsByBestSeller(
+        products.filter((p) => p.isActive),
+        transactions,
+      ),
+    [products, transactions],
+  );
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return products.filter((p) => {
-      if (!p.isActive) return false;
+    return rankedProducts.filter(({ product: p }) => {
       if (activeCategory !== "all" && p.categoryId !== activeCategory) return false;
       if (!q) return true;
       return (
@@ -99,7 +115,7 @@ export function PosPage() {
         p.units.some((u) => u.barcode.toLowerCase().includes(q))
       );
     });
-  }, [products, activeCategory, search]);
+  }, [rankedProducts, activeCategory, search]);
 
   const handleBarcodeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -613,12 +629,14 @@ export function PosPage() {
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4">
-              {filteredProducts.map((p: Product) => {
+              {filteredProducts.map(({ product: p, isBestSeller }: { product: Product; isBestSeller: boolean }) => {
                 const isLow = p.stockQty <= p.minStock;
                 return (
                   <div
                     key={p.id}
-                    className="flex flex-col justify-between rounded-md border border-border bg-surface p-3 shadow-card transition hover:border-accent"
+                    className={`flex flex-col justify-between rounded-md border bg-surface p-3 shadow-card transition hover:border-accent ${
+                      isBestSeller ? "border-amber-300" : "border-border"
+                    }`}
                   >
                     <button
                       type="button"
@@ -626,7 +644,15 @@ export function PosPage() {
                       className="text-left"
                     >
                       <div className="mb-1 flex items-center justify-between gap-1">
-                        <span className="font-mono text-[10px] text-text-muted">{p.sku}</span>
+                        <span className="flex items-center gap-1 font-mono text-[10px] text-text-muted">
+                          {isBestSeller && (
+                            <span className="inline-flex items-center gap-0.5 rounded-pill bg-amber-100 px-1.5 py-0.5 font-sans text-[10px] font-bold text-amber-800">
+                              <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-500" />
+                              Terlaris
+                            </span>
+                          )}
+                          <span>{p.sku}</span>
+                        </span>
                         <span
                           className={`rounded-pill px-2 py-0.5 text-[10px] font-bold ${
                             isLow ? "bg-red-100 text-danger" : "bg-bg text-text-muted"
@@ -956,6 +982,7 @@ export function PosPage() {
               <button
                 type="button"
                 onClick={async () => {
+                  if (!(await confirmActionPin("Buka shift kasir baru"))) return;
                   await openShift(Math.max(0, Number(openingCashInput || 0)), "Buka shift dari POS");
                   setShiftModalOpen(false);
                   preparePaymentModal();

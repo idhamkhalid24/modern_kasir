@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { usePos } from "../context/PosContext";
 import type { PricingMode } from "../types/pos";
-import { isAdminRole } from "../utils/roles";
+import { DEFAULT_ACTION_PIN, isAdminRole } from "../utils/roles";
 import {
   listBluetoothPrinters,
   openExternalApkDownload,
@@ -41,6 +41,7 @@ export function SettingsPage() {
     keepScreenOn,
     toggleKeepScreenOn,
     sendTestNotification,
+    confirmActionPin,
     notify,
   } = usePos();
 
@@ -73,6 +74,8 @@ export function SettingsPage() {
   const [receiptFooter, setReceiptFooter] = useState(activeOutlet.receiptFooter);
   const [taxRatePct, setTaxRatePct] = useState(String(activeOutlet.taxRateBps / 100));
   const [pricingMode, setPricingMode] = useState<PricingMode>(activeOutlet.pricingMode);
+  const [actionPin, setActionPin] = useState(activeOutlet.actionPin || DEFAULT_ACTION_PIN);
+  const [showActionPin, setShowActionPin] = useState(false);
 
   useEffect(() => {
     setOutletName(activeOutlet.name);
@@ -83,12 +86,14 @@ export function SettingsPage() {
     setReceiptFooter(activeOutlet.receiptFooter);
     setTaxRatePct(String(activeOutlet.taxRateBps / 100));
     setPricingMode(activeOutlet.pricingMode);
+    setActionPin(activeOutlet.actionPin || DEFAULT_ACTION_PIN);
   }, [activeOutlet]);
 
   const [printers, setPrinters] = useState<BluetoothPrinterDevice[]>(() => listBluetoothPrinters());
 
-  const handleSaveBackend = (e: React.FormEvent) => {
+  const handleSaveBackend = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!(await confirmActionPin("Simpan koneksi Supabase, Midtrans & GitHub"))) return;
     saveIntegrations({
       supabaseUrl: sbUrl.trim(),
       supabaseAnonKey: sbAnon.trim(),
@@ -100,6 +105,12 @@ export function SettingsPage() {
 
   const handleSaveOutlet = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedPin = actionPin.trim();
+    if (trimmedPin.length < 3) {
+      notify("warning", "PIN keamanan minimal 3 karakter/angka");
+      return;
+    }
+    if (!(await confirmActionPin("Simpan perubahan pengaturan toko"))) return;
     await updateOutlet({
       name: outletName,
       address: outletAddr,
@@ -109,6 +120,7 @@ export function SettingsPage() {
       receiptFooter,
       taxRateBps: Math.max(0, Math.round(Number(taxRatePct || 0) * 100)),
       pricingMode,
+      actionPin: trimmedPin,
     });
   };
 
@@ -190,7 +202,10 @@ export function SettingsPage() {
             </div>
             <button
               type="button"
-              onClick={() => saveIntegrations({ supabaseUrl: "", supabaseAnonKey: "" })}
+              onClick={async () => {
+                if (!(await confirmActionPin("Reset server Supabase ke default"))) return;
+                saveIntegrations({ supabaseUrl: "", supabaseAnonKey: "" });
+              }}
               title="Kembalikan URL & Anon Key ke server default bawaan aplikasi"
               className="inline-flex items-center gap-1 rounded-md border border-border bg-bg px-2.5 py-1 text-[11px] font-semibold text-text-muted hover:text-text"
             >
@@ -404,6 +419,34 @@ export function SettingsPage() {
                 </div>
               </button>
             </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-text-muted">
+              PIN Keamanan Perubahan &amp; Hapus (Default: {DEFAULT_ACTION_PIN})
+            </label>
+            <div className="relative">
+              <input
+                type={showActionPin ? "text" : "password"}
+                inputMode="numeric"
+                required
+                minLength={3}
+                value={actionPin}
+                onChange={(e) => setActionPin(e.target.value)}
+                placeholder="Minimal 3 digit (misal: 123)"
+                className="w-full rounded-md border border-border-input py-2 pl-3 pr-9 font-mono text-sm font-bold"
+              />
+              <button
+                type="button"
+                onClick={() => setShowActionPin((prev) => !prev)}
+                aria-label={showActionPin ? "Sembunyikan PIN" : "Lihat PIN"}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-text-muted hover:text-text"
+              >
+                {showActionPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+            <p className="mt-1 text-[11px] text-text-muted">
+              Wajib dimasukkan setiap kali Admin atau Karyawan mengubah atau menghapus data.
+            </p>
           </div>
           <button
             type="submit"

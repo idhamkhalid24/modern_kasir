@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { PinConfirmModal } from "../components/PinConfirmModal";
 import {
   DEMO_ATTENDANCES,
   DEMO_CATEGORIES,
@@ -70,6 +71,7 @@ import {
   applyStockRestoreForDeletedTx,
   shouldRestoreStockOnDelete,
 } from "../utils/transactionRollback";
+import { DEFAULT_ACTION_PIN } from "../utils/roles";
 
 export interface ToastNotice {
   id: string;
@@ -217,6 +219,7 @@ interface PosContextValue {
   keepScreenOn: boolean;
   toggleKeepScreenOn: (enabled: boolean) => void;
   sendTestNotification: () => Promise<{ ok: boolean; message: string }>;
+  confirmActionPin: (actionLabel: string) => Promise<boolean>;
 
   toasts: ToastNotice[];
   notify: (tone: ToastNotice["tone"], message: string) => void;
@@ -228,10 +231,12 @@ const PosContext = createContext<PosContextValue | null>(null);
 function mapOutletRow(
   o: Record<string, unknown>,
   fallbackPricingMode: PricingMode = "negotiable",
+  fallbackActionPin: string = DEFAULT_ACTION_PIN,
 ): Outlet {
   const rawMode = o.pricing_mode;
   const pricingMode: PricingMode =
     rawMode === "fixed" || rawMode === "negotiable" ? rawMode : fallbackPricingMode;
+  const rawPin = typeof o.action_pin === "string" ? o.action_pin.trim() : "";
   return {
     id: String(o.id),
     name: String(o.name || "Toko Utama"),
@@ -244,6 +249,7 @@ function mapOutletRow(
     receiptFooter: String(o.receipt_footer || ""),
     telegramChatId: String(o.telegram_chat_id || ""),
     pricingMode,
+    actionPin: rawPin || fallbackActionPin || DEFAULT_ACTION_PIN,
   };
 }
 
@@ -268,6 +274,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const [outlets, setOutlets] = useState<Outlet[]>(DEMO_OUTLETS);
   const [activeOutletId, setActiveOutletId] = useState<string>(DEMO_OUTLETS[0].id);
   const outletPricingModesRef = useRef<Record<string, PricingMode>>({});
+  const outletActionPinsRef = useRef<Record<string, string>>({});
   const activeOutlet = useMemo(
     () => outlets.find((o) => o.id === activeOutletId) || outlets[0],
     [outlets, activeOutletId],
@@ -299,6 +306,21 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const hydratedRef = useRef(false);
   const [isHydrated, setIsHydrated] = useState(false);
   const [isRestoringSession, setIsRestoringSession] = useState(true);
+  const [pinPrompt, setPinPrompt] = useState<{
+    actionLabel: string;
+    resolve: (ok: boolean) => void;
+  } | null>(null);
+  const pinPromptRef = useRef<typeof pinPrompt>(null);
+  pinPromptRef.current = pinPrompt;
+
+  const confirmActionPin = useCallback((actionLabel: string) => {
+    if (pinPromptRef.current) {
+      pinPromptRef.current.resolve(false);
+    }
+    return new Promise<boolean>((resolve) => {
+      setPinPrompt({ actionLabel, resolve });
+    });
+  }, []);
 
   const notify = useCallback((tone: ToastNotice["tone"], message: string) => {
     const id = generateUuid();
@@ -346,6 +368,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         savedAttendances,
         savedEmployees,
         savedOutletModes,
+        savedOutletPins,
       ] = await Promise.all([
         idbGet<Partial<RuntimeIntegrations>>("integrations", {}),
         idbGet<Employee | null>("currentUser", null),
@@ -364,13 +387,16 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         idbGet<AttendanceRecord[]>("attendances", DEMO_ATTENDANCES),
         idbGet<Employee[]>("employees", DEMO_EMPLOYEES),
         idbGet<Record<string, PricingMode>>("outletPricingModes", {}),
+        idbGet<Record<string, string>>("outletActionPins", {}),
       ]);
       if (!alive) return;
       outletPricingModesRef.current = savedOutletModes;
+      outletActionPinsRef.current = savedOutletPins;
       setOutlets((prev) =>
         prev.map((o) => ({
           ...o,
           pricingMode: savedOutletModes[o.id] || o.pricingMode,
+          actionPin: savedOutletPins[o.id] || o.actionPin,
         })),
       );
       setRuntimeOverrides(savedOverrides);
@@ -554,7 +580,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
 
       if (outletRes.data) {
         const o = outletRes.data as Record<string, unknown>;
-        const mapped = mapOutletRow(o, outletPricingModesRef.current[String(o.id)] || "negotiable");
+        const oid = String(o.id);
+        const mapped = mapOutletRow(
+          o,
+          outletPricingModesRef.current[oid] || "negotiable",
+          outletActionPinsRef.current[oid] || DEFAULT_ACTION_PIN,
+        );
         setOutlets((prev) => prev.map((item) => (item.id === mapped.id ? mapped : item)));
       }
 
@@ -820,12 +851,14 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (outletRows && outletRows.length > 0) {
-        const mappedOutlets: Outlet[] = outletRows.map((o) =>
-          mapOutletRow(
+        const mappedOutlets: Outlet[] = outletRows.map((o) => {
+          const oid = String(o.id);
+          return mapOutletRow(
             o as Record<string, unknown>,
-            outletPricingModesRef.current[String(o.id)] || "negotiable",
-          ),
-        );
+            outletPricingModesRef.current[oid] || "negotiable",
+            outletActionPinsRef.current[oid] || DEFAULT_ACTION_PIN,
+          );
+        });
         const primaryOutlet = mappedOutlets[0];
         setOutlets(mappedOutlets);
         setActiveOutletId(primaryOutlet.id);
@@ -993,6 +1026,25 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     };
   }, [supabase, supabaseUserId, activeOutlet?.id, loadLiveOutletData, notify]);
 
+  // Sinkronisasi otomatis saat layar aplikasi kembali aktif / bangun dari sleep (Android WebView & Browser)
+  useEffect(() => {
+    if (!supabase || !supabaseUserId || !isOnline || !activeOutlet?.id) return;
+    let lastSyncAt = 0;
+    const syncOnResume = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastSyncAt < 2500) return;
+      lastSyncAt = now;
+      void loadLiveOutletData(activeOutlet.id);
+    };
+    window.addEventListener("focus", syncOnResume);
+    document.addEventListener("visibilitychange", syncOnResume);
+    return () => {
+      window.removeEventListener("focus", syncOnResume);
+      document.removeEventListener("visibilitychange", syncOnResume);
+    };
+  }, [supabase, supabaseUserId, isOnline, activeOutlet?.id, loadLiveOutletData]);
+
   const saveIntegrations = useCallback(
     (next: Partial<RuntimeIntegrations>) => {
       const nextEffective = getEffectiveIntegrations({ ...runtimeOverrides, ...next });
@@ -1126,14 +1178,26 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const updateOutlet = useCallback(
     async (patch: Partial<Outlet>) => {
       const nextPricingMode = patch.pricingMode ?? activeOutlet.pricingMode;
+      const nextActionPin =
+        (patch.actionPin ?? activeOutlet.actionPin).trim() || DEFAULT_ACTION_PIN;
+
       if (patch.pricingMode) {
         const nextModes = { ...outletPricingModesRef.current, [activeOutlet.id]: patch.pricingMode };
         outletPricingModesRef.current = nextModes;
         void idbSet("outletPricingModes", nextModes);
       }
+      if (patch.actionPin !== undefined) {
+        const nextPins = { ...outletActionPinsRef.current, [activeOutlet.id]: nextActionPin };
+        outletActionPinsRef.current = nextPins;
+        void idbSet("outletActionPins", nextPins);
+      }
 
       setOutlets((prev) =>
-        prev.map((o) => (o.id === activeOutlet.id ? { ...o, ...patch } : o)),
+        prev.map((o) =>
+          o.id === activeOutlet.id
+            ? { ...o, ...patch, pricingMode: nextPricingMode, actionPin: nextActionPin }
+            : o,
+        ),
       );
       if (nextPricingMode === "fixed") {
         setCart((prev) => normalizeCartForPricingMode(prev, products, "fixed"));
@@ -1152,21 +1216,27 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         };
         const { error } = await supabase
           .from("outlets")
-          .update({ ...basePayload, pricing_mode: nextPricingMode })
+          .update({
+            ...basePayload,
+            pricing_mode: nextPricingMode,
+            action_pin: nextActionPin,
+          })
           .eq("id", activeOutlet.id);
 
         if (error) {
           const msg = error.message || "";
-          if (msg.includes("pricing_mode")) {
-            // Fallback bila kolom pricing_mode belum ditambahkan lewat SQL migration
+          if (msg.includes("pricing_mode") || msg.includes("action_pin")) {
+            const partialPayload: Record<string, unknown> = { ...basePayload };
+            if (!msg.includes("pricing_mode")) partialPayload.pricing_mode = nextPricingMode;
+            if (!msg.includes("action_pin")) partialPayload.action_pin = nextActionPin;
             const retry = await supabase
               .from("outlets")
-              .update(basePayload)
+              .update(partialPayload)
               .eq("id", activeOutlet.id);
             if (!retry.error) {
               notify(
                 "warning",
-                "Pengaturan tersimpan di perangkat ini. Jalankan migrasi pricing_mode di Supabase agar mode harga sinkron ke semua kasir.",
+                "Pengaturan tersimpan di perangkat ini. Jalankan SQL migrasi terbaru di Supabase agar sinkron ke semua HP kasir.",
               );
               return;
             }
@@ -2622,12 +2692,28 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         keepScreenOn: keepScreenOnState,
         toggleKeepScreenOn: setKeepScreenOnState,
         sendTestNotification,
+        confirmActionPin,
         toasts,
         notify,
         dismissToast,
       }}
     >
       {children}
+      <PinConfirmModal
+        open={Boolean(pinPrompt)}
+        actionLabel={pinPrompt?.actionLabel || ""}
+        expectedPin={activeOutlet.actionPin || DEFAULT_ACTION_PIN}
+        onConfirm={() => {
+          const current = pinPromptRef.current;
+          setPinPrompt(null);
+          current?.resolve(true);
+        }}
+        onCancel={() => {
+          const current = pinPromptRef.current;
+          setPinPrompt(null);
+          current?.resolve(false);
+        }}
+      />
     </PosContext.Provider>
   );
 }

@@ -25,6 +25,7 @@ export const DEMO_OUTLETS: Outlet[] = [
     receiptFooter: "Terima kasih atas kunjungan Anda!",
     telegramChatId: "",
     pricingMode: "negotiable",
+    actionPin: "123",
   },
   {
     id: "outlet-demo-2",
@@ -38,6 +39,7 @@ export const DEMO_OUTLETS: Outlet[] = [
     receiptFooter: "Barang belanjaan yang sudah dibeli harap dicek kembali.",
     telegramChatId: "",
     pricingMode: "negotiable",
+    actionPin: "123",
   },
 ];
 

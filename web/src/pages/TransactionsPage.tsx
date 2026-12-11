@@ -14,6 +14,7 @@ export function TransactionsPage() {
     localApproveVoid,
     deleteTransaction,
     simulateMidtransSettled,
+    confirmActionPin,
     isDemoMode,
   } = usePos();
 
@@ -113,7 +114,10 @@ export function TransactionsPage() {
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={() => localApproveVoid(v.id, true)}
+                      onClick={async () => {
+                        if (!(await confirmActionPin(`Setujui ${v.requestType} ${v.invoiceNo}`))) return;
+                        await localApproveVoid(v.id, true);
+                      }}
                       className="flex items-center gap-1 rounded-md bg-success px-3 py-1.5 text-xs font-semibold text-white"
                     >
                       <Check className="h-3.5 w-3.5" />
@@ -121,7 +125,10 @@ export function TransactionsPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => localApproveVoid(v.id, false)}
+                      onClick={async () => {
+                        if (!(await confirmActionPin(`Tolak ${v.requestType} ${v.invoiceNo}`))) return;
+                        await localApproveVoid(v.id, false);
+                      }}
                       className="flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-danger"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -366,6 +373,7 @@ export function TransactionsPage() {
               <button
                 type="button"
                 onClick={async () => {
+                  if (!(await confirmActionPin(`Ajukan ${voidType} ${voidTarget.invoiceNo}`))) return;
                   await requestVoidOrRefund(voidTarget.id, voidType, voidReason);
                   setVoidTarget(null);
                 }}
@@ -424,6 +432,7 @@ export function TransactionsPage() {
                 type="button"
                 disabled={deleting}
                 onClick={async () => {
+                  if (!(await confirmActionPin(`Hapus transaksi ${deleteTarget.invoiceNo}`))) return;
                   setDeleting(true);
                   await deleteTransaction(deleteTarget.id);
                   setDeleting(false);

@@ -13,6 +13,7 @@ export function EmployeesPage() {
     createStaffAccount,
     attendances,
     clockAttendance,
+    confirmActionPin,
     notify,
   } = usePos();
 
@@ -110,6 +111,7 @@ export function EmployeesPage() {
       setStaffError("Nama, Email, dan Password awal minimal 6 karakter wajib diisi.");
       return;
     }
+    if (!(await confirmActionPin(`Buat akun karyawan ${fullName.trim()}`))) return;
     setCreatingStaff(true);
     const cleanEmail = staffEmail.trim().toLowerCase();
     const res = await createStaffAccount({
@@ -332,7 +334,11 @@ export function EmployeesPage() {
                     {e.id !== currentUser?.id && (
                       <button
                         type="button"
-                        onClick={() => saveEmployee({ ...e, isActive: !e.isActive })}
+                        onClick={async () => {
+                          const label = `${e.isActive ? "Nonaktifkan" : "Aktifkan"} karyawan ${e.fullName}`;
+                          if (!(await confirmActionPin(label))) return;
+                          await saveEmployee({ ...e, isActive: !e.isActive });
+                        }}
                         className={`rounded-md border px-2 py-1 text-[11px] font-semibold ${
                           e.isActive
                             ? "border-red-200 text-danger hover:bg-red-50"

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { canAccessScreen, getDefaultScreenForRole, isAdminRole } from "../utils/roles";
+import {
+  canAccessScreen,
+  DEFAULT_ACTION_PIN,
+  getDefaultScreenForRole,
+  isAdminRole,
+  verifyActionPin,
+} from "../utils/roles";
 
 describe("Multi-Device Role Access Permissions", () => {
   it("grants owner and manager full administrative access", () => {
@@ -26,5 +32,14 @@ describe("Multi-Device Role Access Permissions", () => {
     expect(canAccessScreen("warehouse", "employees")).toBe(true);
     expect(canAccessScreen("warehouse", "pos")).toBe(false);
     expect(canAccessScreen("warehouse", "reports")).toBe(false);
+  });
+
+  it("verifies action PIN against default 123 or custom configured admin PIN", () => {
+    expect(DEFAULT_ACTION_PIN).toBe("123");
+    expect(verifyActionPin("123")).toBe(true);
+    expect(verifyActionPin(" 123 ", "")).toBe(true);
+    expect(verifyActionPin("999")).toBe(false);
+    expect(verifyActionPin("4567", "4567")).toBe(true);
+    expect(verifyActionPin("123", "4567")).toBe(false);
   });
 });

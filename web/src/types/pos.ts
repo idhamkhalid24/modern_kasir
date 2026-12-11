@@ -46,6 +46,7 @@ export interface Outlet {
   receiptFooter: string;
   telegramChatId: string;
   pricingMode: PricingMode;
+  actionPin: string;
 }
 
 export interface Employee {

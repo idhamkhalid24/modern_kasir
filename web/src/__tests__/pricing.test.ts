@@ -7,7 +7,9 @@ import {
   computeNegotiatedCheckoutAmounts,
   findProductByBarcode,
   normalizeCartForPricingMode,
+  sortProductsByBestSeller,
 } from "../utils/pricing";
+import type { Transaction } from "../types/pos";
 
 describe("Retail POS Pricing, Multi-Unit & Barcode Engine", () => {
   it("finds base product and multi-unit by barcode", () => {
@@ -84,5 +86,85 @@ describe("Retail POS Pricing, Multi-Unit & Barcode Engine", () => {
     expect(totals.totalDiscountIdr).toBe(10000);
     expect(totals.totalIdr).toBe(90000);
     expect(totals.itemCount).toBe(2);
+  });
+
+  it("places best-selling products at the top with star badge and ignores voided sales", () => {
+    const sampleTxs: Transaction[] = [
+      {
+        id: "tx-a",
+        clientTxId: "c-a",
+        outletId: DEMO_PRODUCTS[0].outletId,
+        cashierName: "Kasir",
+        customerName: "Umum",
+        invoiceNo: "INV-1",
+        status: "paid",
+        subtotalIdr: 50000,
+        discountIdr: 0,
+        taxIdr: 0,
+        totalIdr: 50000,
+        paymentMethod: "cash",
+        items: [
+          {
+            productId: DEMO_PRODUCTS[2].id,
+            productName: DEMO_PRODUCTS[2].name,
+            sku: DEMO_PRODUCTS[2].sku,
+            unitName: "Pcs",
+            conversionQty: 1,
+            qty: 12,
+            baseQtyDeducted: 12,
+            unitPriceIdr: 0,
+            costPriceIdr: 0,
+            discountIdr: 0,
+            subtotalIdr: 0,
+            isCustomPrice: true,
+          },
+        ],
+        payments: [],
+        notes: "",
+        createdAt: "2026-12-11T00:00:00Z",
+        synced: true,
+      },
+      {
+        id: "tx-b",
+        clientTxId: "c-b",
+        outletId: DEMO_PRODUCTS[0].outletId,
+        cashierName: "Kasir",
+        customerName: "Umum",
+        invoiceNo: "INV-2",
+        status: "voided",
+        subtotalIdr: 99000,
+        discountIdr: 0,
+        taxIdr: 0,
+        totalIdr: 99000,
+        paymentMethod: "cash",
+        items: [
+          {
+            productId: DEMO_PRODUCTS[1].id,
+            productName: DEMO_PRODUCTS[1].name,
+            sku: DEMO_PRODUCTS[1].sku,
+            unitName: "Pcs",
+            conversionQty: 1,
+            qty: 99,
+            baseQtyDeducted: 99,
+            unitPriceIdr: 0,
+            costPriceIdr: 0,
+            discountIdr: 0,
+            subtotalIdr: 0,
+            isCustomPrice: true,
+          },
+        ],
+        payments: [],
+        notes: "",
+        createdAt: "2026-12-11T00:00:00Z",
+        synced: true,
+      },
+    ];
+
+    const ranked = sortProductsByBestSeller(DEMO_PRODUCTS, sampleTxs);
+    expect(ranked[0].product.id).toBe(DEMO_PRODUCTS[2].id);
+    expect(ranked[0].soldQty).toBe(12);
+    expect(ranked[0].isBestSeller).toBe(true);
+    expect(ranked.find((r) => r.product.id === DEMO_PRODUCTS[1].id)?.soldQty).toBe(0);
+    expect(ranked.find((r) => r.product.id === DEMO_PRODUCTS[1].id)?.isBestSeller).toBe(false);
   });
 });

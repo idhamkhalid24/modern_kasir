@@ -1,4 +1,4 @@
-import type { CartItem, PricingMode, Product, Promo } from "../types/pos";
+import type { CartItem, PricingMode, Product, Promo, Transaction } from "../types/pos";
 
 export function formatRupiah(amount: number): string {
   const rounded = Math.round(amount || 0);
@@ -205,4 +205,54 @@ export function normalizeCartForPricingMode(
     });
   });
   return changed ? next : cart;
+}
+
+export interface RankedProduct {
+  product: Product;
+  soldQty: number;
+  isBestSeller: boolean;
+}
+
+export function sortProductsByBestSeller(
+  products: Product[],
+  transactions: Transaction[],
+): RankedProduct[] {
+  const soldById = new Map<string, number>();
+  const soldByName = new Map<string, number>();
+
+  for (const tx of transactions) {
+    if (tx.status !== "paid") continue;
+    for (const item of tx.items) {
+      const qty = item.baseQtyDeducted > 0 ? item.baseQtyDeducted : item.qty;
+      if (qty <= 0) continue;
+      if (item.productId) {
+        soldById.set(item.productId, (soldById.get(item.productId) || 0) + qty);
+      } else if (item.productName) {
+        const key = item.productName.trim().toLowerCase();
+        soldByName.set(key, (soldByName.get(key) || 0) + qty);
+      }
+    }
+  }
+
+  const withSales = products.map((product, originalIndex) => {
+    const byId = soldById.get(product.id) || 0;
+    const byName = soldByName.get(product.name.trim().toLowerCase()) || 0;
+    return {
+      product,
+      soldQty: Math.round((byId + byName) * 1000) / 1000,
+      originalIndex,
+    };
+  });
+
+  withSales.sort((a, b) => {
+    if (b.soldQty !== a.soldQty) return b.soldQty - a.soldQty;
+    return a.originalIndex - b.originalIndex;
+  });
+
+  const starSlots = Math.min(3, Math.max(1, Math.ceil(withSales.length / 3)));
+  return withSales.map((entry, idx) => ({
+    product: entry.product,
+    soldQty: entry.soldQty,
+    isBestSeller: entry.soldQty > 0 && idx < starSlots,
+  }));
 }

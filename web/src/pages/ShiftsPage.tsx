@@ -4,8 +4,15 @@ import { usePos } from "../context/PosContext";
 import { formatRupiah } from "../utils/pricing";
 
 export function ShiftsPage() {
-  const { activeShift, shiftHistory, cashMovements, openShift, addCashMovement, closeShift } =
-    usePos();
+  const {
+    activeShift,
+    shiftHistory,
+    cashMovements,
+    openShift,
+    addCashMovement,
+    closeShift,
+    confirmActionPin,
+  } = usePos();
 
   const [openingCash, setOpeningCash] = useState("300000");
   const [openNote, setOpenNote] = useState("");
@@ -19,6 +26,7 @@ export function ShiftsPage() {
 
   const handleOpenShift = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!(await confirmActionPin("Buka shift kasir baru"))) return;
     await openShift(Math.max(0, Number(openingCash || 0)), openNote);
     setOpenNote("");
   };
@@ -27,6 +35,8 @@ export function ShiftsPage() {
     e.preventDefault();
     const amt = Math.max(0, Number(movAmount || 0));
     if (amt <= 0) return;
+    const label = `Catat kas ${movType === "in" ? "masuk" : "keluar"}`;
+    if (!(await confirmActionPin(label))) return;
     await addCashMovement(movType, amt, movCat, movNote);
     setMovAmount("");
     setMovNote("");
@@ -35,6 +45,7 @@ export function ShiftsPage() {
   const handleCloseShift = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeShift) return;
+    if (!(await confirmActionPin("Tutup shift kasir"))) return;
     const actual = actualCash === "" ? activeShift.expectedCashIdr : Number(actualCash);
     await closeShift(Math.max(0, actual), closeNote);
     setActualCash("");

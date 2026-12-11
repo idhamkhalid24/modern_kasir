@@ -27,3 +27,10 @@ export function getDefaultScreenForRole(role: UserRole | undefined): AppScreen {
 export function isAdminRole(role: UserRole | undefined): boolean {
   return role === "owner" || role === "manager";
 }
+
+export const DEFAULT_ACTION_PIN = "123";
+
+export function verifyActionPin(enteredPin: string, configuredPin?: string): boolean {
+  const expected = (configuredPin || DEFAULT_ACTION_PIN).trim() || DEFAULT_ACTION_PIN;
+  return enteredPin.trim() === expected;
+}
