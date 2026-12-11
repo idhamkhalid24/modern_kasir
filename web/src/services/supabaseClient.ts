@@ -55,10 +55,31 @@ export async function invokeEdgeFunction<T = unknown>(
   try {
     const { data, error } = await client.functions.invoke(functionName, { body });
     if (error) {
-      return { data: null, error: error.message };
+      return { data: null, error: await readEdgeFunctionError(error) };
     }
     return { data: data as T, error: null };
   } catch (err) {
     return { data: null, error: (err as Error).message };
   }
+}
+
+/** Ambil pesan error asli dari body response Edge Function (bukan sekadar "non-2xx status code"). */
+async function readEdgeFunctionError(error: { message: string; context?: unknown }): Promise<string> {
+  const response = error.context;
+  if (response instanceof Response) {
+    try {
+      const text = await response.clone().text();
+      try {
+        const parsed = JSON.parse(text) as { error?: string; message?: string; msg?: string };
+        const detail = parsed.error || parsed.message || parsed.msg;
+        if (detail) return `${detail} (HTTP ${response.status})`;
+      } catch {
+        if (text.trim()) return `${text.trim().slice(0, 200)} (HTTP ${response.status})`;
+      }
+      return `${error.message} (HTTP ${response.status})`;
+    } catch {
+      return error.message;
+    }
+  }
+  return error.message;
 }
