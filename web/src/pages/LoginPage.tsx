@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Cloud, KeyRound, Lock, ShieldCheck, Store, UserCheck, Users } from "lucide-react";
+import { Cloud, Lock, ShieldCheck, Store, UserCheck, Users } from "lucide-react";
 import { usePos } from "../context/PosContext";
 
 export function LoginPage() {
@@ -10,14 +10,12 @@ export function LoginPage() {
     loginDemoUser,
     loginWithSupabaseEmail,
     registerOwnerSupabase,
-    integrations,
-    saveIntegrations,
     supabaseConnected,
     cloudSessionActive,
     activeOutlet,
   } = usePos();
 
-  const [tab, setTab] = useState<"cloud" | "pin" | "setup">(
+  const [tab, setTab] = useState<"cloud" | "pin">(
     cloudSessionActive ? "pin" : supabaseConnected ? "cloud" : "pin",
   );
   useEffect(() => {
@@ -34,9 +32,6 @@ export function LoginPage() {
   const [outletName, setOutletName] = useState("");
   const [authMsg, setAuthMsg] = useState("");
   const [loading, setLoading] = useState(false);
-
-  const [sbUrl, setSbUrl] = useState(integrations.supabaseUrl);
-  const [sbKey, setSbKey] = useState(integrations.supabaseAnonKey);
 
   const handlePinDigit = (d: string) => {
     setPinError("");
@@ -78,7 +73,7 @@ export function LoginPage() {
           </div>
         </div>
 
-        <div className="mb-5 grid grid-cols-3 gap-1 rounded-md bg-bg p-1 text-xs font-semibold">
+        <div className="mb-5 grid grid-cols-2 gap-1 rounded-md bg-bg p-1 text-xs font-semibold">
           <button
             type="button"
             onClick={() => setTab("cloud")}
@@ -93,20 +88,14 @@ export function LoginPage() {
           >
             PIN / Demo
           </button>
-          <button
-            type="button"
-            onClick={() => setTab("setup")}
-            className={`rounded-sm py-2 ${tab === "setup" ? "bg-surface text-accent shadow-sm" : "text-text-muted"}`}
-          >
-            Server
-          </button>
         </div>
 
         {tab === "cloud" && (
           <form onSubmit={handleCloudSubmit} className="space-y-3">
             {!supabaseConnected && (
               <div className="rounded-md border border-amber-300 bg-amber-50 p-2.5 text-xs text-warning">
-                Supabase belum terisi. Silakan isi URL & Anon Key di tab <b>Server</b>.
+                Server Supabase belum terkonfigurasi. Masuk lewat <b>Demo Owner (1234)</b> di tab{" "}
+                <b>PIN / Demo</b>, lalu atur URL &amp; Anon Key di menu <b>Pengaturan</b>.
               </div>
             )}
 
@@ -296,48 +285,6 @@ export function LoginPage() {
                 </div>
               </div>
             )}
-          </div>
-        )}
-
-        {tab === "setup" && (
-          <div className="space-y-3">
-            <div className="flex items-center gap-2 text-xs text-text-muted">
-              <KeyRound className="h-4 w-4 text-accent" />
-              <span>Konfigurasi Server Supabase (sudah terisi default):</span>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-text-muted">
-                Supabase Project URL
-              </label>
-              <input
-                value={sbUrl}
-                onChange={(e) => setSbUrl(e.target.value)}
-                placeholder="https://xyzcompany.supabase.co"
-                className="w-full rounded-md border border-border-input px-3 py-2 font-mono text-xs"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-text-muted">
-                Supabase Anon Key
-              </label>
-              <textarea
-                rows={3}
-                value={sbKey}
-                onChange={(e) => setSbKey(e.target.value)}
-                placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-                className="w-full rounded-md border border-border-input px-3 py-2 font-mono text-xs"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                saveIntegrations({ supabaseUrl: sbUrl, supabaseAnonKey: sbKey });
-                setTab("cloud");
-              }}
-              className="w-full rounded-md bg-accent py-2.5 text-sm font-semibold text-on-accent"
-            >
-              Simpan &amp; Kembali ke Login
-            </button>
           </div>
         )}
       </div>

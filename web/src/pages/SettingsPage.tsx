@@ -1,12 +1,15 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Bell,
   Bluetooth,
   CheckCircle2,
   Database,
+  Eye,
+  EyeOff,
   GitBranch,
   Printer,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Smartphone,
 } from "lucide-react";
@@ -40,9 +43,24 @@ export function SettingsPage() {
 
   const [sbUrl, setSbUrl] = useState(integrations.supabaseUrl);
   const [sbAnon, setSbAnon] = useState(integrations.supabaseAnonKey);
+  const [showSbAnon, setShowSbAnon] = useState(false);
   const [midKey, setMidKey] = useState(integrations.midtransClientKey);
   const [midProd, setMidProd] = useState(integrations.midtransIsProduction);
   const [ghRepo, setGhRepo] = useState(integrations.githubRepo);
+
+  useEffect(() => {
+    setSbUrl(integrations.supabaseUrl);
+    setSbAnon(integrations.supabaseAnonKey);
+    setMidKey(integrations.midtransClientKey);
+    setMidProd(integrations.midtransIsProduction);
+    setGhRepo(integrations.githubRepo);
+  }, [
+    integrations.supabaseUrl,
+    integrations.supabaseAnonKey,
+    integrations.midtransClientKey,
+    integrations.midtransIsProduction,
+    integrations.githubRepo,
+  ]);
 
   const [outletName, setOutletName] = useState(activeOutlet.name);
   const [outletAddr, setOutletAddr] = useState(activeOutlet.address);
@@ -57,11 +75,11 @@ export function SettingsPage() {
   const handleSaveBackend = (e: React.FormEvent) => {
     e.preventDefault();
     saveIntegrations({
-      supabaseUrl: sbUrl,
-      supabaseAnonKey: sbAnon,
-      midtransClientKey: midKey,
+      supabaseUrl: sbUrl.trim(),
+      supabaseAnonKey: sbAnon.trim(),
+      midtransClientKey: midKey.trim(),
       midtransIsProduction: midProd,
-      githubRepo: ghRepo,
+      githubRepo: ghRepo.trim(),
     });
   };
 
@@ -148,9 +166,20 @@ export function SettingsPage() {
           onSubmit={handleSaveBackend}
           className="space-y-3 rounded-lg border border-border bg-surface p-5 shadow-card"
         >
-          <div className="flex items-center gap-2 font-bold text-text">
-            <Database className="h-5 w-5 text-accent" />
-            <span>Koneksi Supabase, Midtrans & GitHub</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-text">
+              <Database className="h-5 w-5 text-accent" />
+              <span>Koneksi Supabase, Midtrans & GitHub</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => saveIntegrations({ supabaseUrl: "", supabaseAnonKey: "" })}
+              title="Kembalikan URL & Anon Key ke server default bawaan aplikasi"
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-bg px-2.5 py-1 text-[11px] font-semibold text-text-muted hover:text-text"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Reset Default</span>
+            </button>
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-text-muted">Supabase URL</label>
@@ -165,12 +194,23 @@ export function SettingsPage() {
             <label className="mb-1 block text-xs font-medium text-text-muted">
               Supabase Anon Key
             </label>
-            <input
-              value={sbAnon}
-              onChange={(e) => setSbAnon(e.target.value)}
-              placeholder="eyJhbGciOi..."
-              className="w-full rounded-md border border-border-input px-3 py-2 font-mono text-xs"
-            />
+            <div className="relative">
+              <input
+                type={showSbAnon ? "text" : "password"}
+                value={sbAnon}
+                onChange={(e) => setSbAnon(e.target.value)}
+                placeholder="eyJhbGciOi..."
+                className="w-full rounded-md border border-border-input py-2 pl-3 pr-9 font-mono text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => setShowSbAnon((prev) => !prev)}
+                aria-label={showSbAnon ? "Sembunyikan Anon Key" : "Lihat Anon Key"}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-text-muted hover:text-text"
+              >
+                {showSbAnon ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div>

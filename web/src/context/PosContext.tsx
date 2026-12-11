@@ -853,6 +853,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         if (res.profile) {
           setCurrentUser(res.profile);
         }
+      } else {
+        setSupabaseUserId(null);
       }
     });
   }, [supabase, syncUserOutletsAndFcm, notify]);
@@ -913,14 +915,43 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
 
   const saveIntegrations = useCallback(
     (next: Partial<RuntimeIntegrations>) => {
-      setRuntimeOverrides((prev) => {
-        const merged = { ...prev, ...next };
-        idbSet("integrations", merged);
-        return merged;
-      });
+      const nextEffective = getEffectiveIntegrations({ ...runtimeOverrides, ...next });
+      const supabaseChanged =
+        nextEffective.supabaseUrl !== integrations.supabaseUrl ||
+        nextEffective.supabaseAnonKey !== integrations.supabaseAnonKey;
+
+      const applySave = () => {
+        setRuntimeOverrides((prev) => {
+          const merged = { ...prev, ...next };
+          idbSet("integrations", merged);
+          return merged;
+        });
+      };
+
+      if (supabaseChanged && supabaseUserId) {
+        setSupabaseUserId(null);
+        setCurrentUser(null);
+        if (supabase) {
+          // Bersihkan sesi lokal lebih dulu agar client baru tidak membaca token sesi lama
+          void supabase.auth.signOut({ scope: "local" }).finally(applySave);
+        } else {
+          applySave();
+        }
+        notify("info", "Server Supabase diubah. Silakan login kembali ke server baru.");
+        return;
+      }
+
+      applySave();
       notify("success", "Konfigurasi integrasi disimpan");
     },
-    [notify],
+    [
+      runtimeOverrides,
+      integrations.supabaseUrl,
+      integrations.supabaseAnonKey,
+      supabaseUserId,
+      supabase,
+      notify,
+    ],
   );
 
   const isDemoMode = !supabase || !supabaseUserId;
