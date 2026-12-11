@@ -1,7 +1,10 @@
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import { Printer, Search, Trash2 } from "lucide-react";
-import { ReceiptModal } from "../components/ReceiptModal";
 import { usePos } from "../context/PosContext";
+
+const ReceiptModal = lazy(() =>
+  import("../components/ReceiptModal").then((m) => ({ default: m.ReceiptModal })),
+);
 import type { Transaction } from "../types/pos";
 import { formatQty, formatRupiah } from "../utils/pricing";
 import { isAdminRole } from "../utils/roles";
@@ -330,7 +333,11 @@ export function TransactionsPage() {
         </div>
       )}
 
-      <ReceiptModal transaction={selectedTx} onClose={() => setSelectedTx(null)} />
+      {selectedTx && (
+        <Suspense fallback={null}>
+          <ReceiptModal transaction={selectedTx} onClose={() => setSelectedTx(null)} />
+        </Suspense>
+      )}
     </div>
   );
 }

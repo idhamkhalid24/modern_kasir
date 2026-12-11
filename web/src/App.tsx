@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import type { ComponentType } from "react";
 import { ArrowLeft } from "lucide-react";
 import { ForceUpdateBanner } from "./components/ForceUpdateBanner";
 import { LayoutShell } from "./components/LayoutShell";
@@ -8,17 +9,40 @@ import {
   resolveDrawerMenuNavigate,
   useSwipeBack,
 } from "./hooks/useSwipeBack";
-import { CrmPage } from "./pages/CrmPage";
-import { EmployeesPage } from "./pages/EmployeesPage";
-import { InventoryPage } from "./pages/InventoryPage";
 import { LoginPage } from "./pages/LoginPage";
 import { PosPage } from "./pages/PosPage";
-import { ReportsPage } from "./pages/ReportsPage";
-import { SettingsPage } from "./pages/SettingsPage";
-import { ShiftsPage } from "./pages/ShiftsPage";
-import { TransactionsPage } from "./pages/TransactionsPage";
 import type { AppScreen } from "./types/pos";
-import { canAccessScreen, getDefaultScreenForRole } from "./utils/roles";
+import { ROLE_ALLOWED_SCREENS, canAccessScreen, getDefaultScreenForRole } from "./utils/roles";
+
+const pageLoaders: Record<Exclude<AppScreen, "pos">, () => Promise<{ default: ComponentType }>> = {
+  transactions: () =>
+    import("./pages/TransactionsPage").then((m) => ({ default: m.TransactionsPage })),
+  inventory: () => import("./pages/InventoryPage").then((m) => ({ default: m.InventoryPage })),
+  shifts: () => import("./pages/ShiftsPage").then((m) => ({ default: m.ShiftsPage })),
+  reports: () => import("./pages/ReportsPage").then((m) => ({ default: m.ReportsPage })),
+  employees: () => import("./pages/EmployeesPage").then((m) => ({ default: m.EmployeesPage })),
+  crm: () => import("./pages/CrmPage").then((m) => ({ default: m.CrmPage })),
+  settings: () => import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+};
+
+const TransactionsPage = lazy(pageLoaders.transactions);
+const InventoryPage = lazy(pageLoaders.inventory);
+const ShiftsPage = lazy(pageLoaders.shifts);
+const ReportsPage = lazy(pageLoaders.reports);
+const EmployeesPage = lazy(pageLoaders.employees);
+const CrmPage = lazy(pageLoaders.crm);
+const SettingsPage = lazy(pageLoaders.settings);
+
+function PageLoadingFallback() {
+  return (
+    <div className="flex h-full min-h-[240px] items-center justify-center p-6">
+      <div className="flex items-center gap-2.5 rounded-lg border border-border bg-surface px-4 py-2.5 text-xs font-semibold text-text-muted shadow-card">
+        <span className="h-4 w-4 animate-spin rounded-full border-2 border-accent border-t-transparent" />
+        <span>Memuat halaman...</span>
+      </div>
+    </div>
+  );
+}
 
 function AppContent() {
   const { currentUser, isBootstrapping } = usePos();
@@ -160,6 +184,18 @@ function AppContent() {
     onSwipeBack: handleGoBack,
   });
 
+  useEffect(() => {
+    if (!currentUser || (typeof navigator !== "undefined" && !navigator.onLine)) return;
+    const timer = setTimeout(() => {
+      for (const s of ROLE_ALLOWED_SCREENS[currentUser.role]) {
+        if (s !== "pos") {
+          void pageLoaders[s]();
+        }
+      }
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [currentUser]);
+
   if (!currentUser && isBootstrapping) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-bg p-4">
@@ -199,14 +235,16 @@ function AppContent() {
           mobileMenuOpen={mobileMenuOpen}
           onMobileMenuChange={handleMobileMenuChange}
         >
-          {activeScreen === "pos" && <PosPage />}
-          {activeScreen === "transactions" && <TransactionsPage />}
-          {activeScreen === "inventory" && <InventoryPage />}
-          {activeScreen === "shifts" && <ShiftsPage />}
-          {activeScreen === "reports" && <ReportsPage />}
-          {activeScreen === "employees" && <EmployeesPage />}
-          {activeScreen === "crm" && <CrmPage />}
-          {activeScreen === "settings" && <SettingsPage />}
+          <Suspense fallback={<PageLoadingFallback />}>
+            {activeScreen === "pos" && <PosPage />}
+            {activeScreen === "transactions" && <TransactionsPage />}
+            {activeScreen === "inventory" && <InventoryPage />}
+            {activeScreen === "shifts" && <ShiftsPage />}
+            {activeScreen === "reports" && <ReportsPage />}
+            {activeScreen === "employees" && <EmployeesPage />}
+            {activeScreen === "crm" && <CrmPage />}
+            {activeScreen === "settings" && <SettingsPage />}
+          </Suspense>
         </LayoutShell>
       </div>
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
   Barcode,
   Camera,
@@ -17,10 +17,17 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { BarcodeScannerModal } from "../components/BarcodeScannerModal";
-import { MidtransModal } from "../components/MidtransModal";
-import { ReceiptModal } from "../components/ReceiptModal";
 import { usePos } from "../context/PosContext";
+
+const BarcodeScannerModal = lazy(() =>
+  import("../components/BarcodeScannerModal").then((m) => ({ default: m.BarcodeScannerModal })),
+);
+const MidtransModal = lazy(() =>
+  import("../components/MidtransModal").then((m) => ({ default: m.MidtransModal })),
+);
+const ReceiptModal = lazy(() =>
+  import("../components/ReceiptModal").then((m) => ({ default: m.ReceiptModal })),
+);
 import type { PaymentEntry, PaymentMethod, Product, Transaction } from "../types/pos";
 import {
   computeNegotiatedCheckoutAmounts,
@@ -1061,22 +1068,34 @@ export function PosPage() {
         </div>
       )}
 
-      <BarcodeScannerModal
-        open={scannerOpen}
-        onClose={() => setScannerOpen(false)}
-        onDetected={(code) => addBarcodeToCart(code)}
-      />
+      {scannerOpen && (
+        <Suspense fallback={null}>
+          <BarcodeScannerModal
+            open={scannerOpen}
+            onClose={() => setScannerOpen(false)}
+            onDetected={(code) => addBarcodeToCart(code)}
+          />
+        </Suspense>
+      )}
 
-      <MidtransModal
-        state={midtransState}
-        onClose={() => setMidtransState(null)}
-        onPaidSuccess={(tx) => {
-          setMidtransState(null);
-          setReceiptTx(tx);
-        }}
-      />
+      {midtransState && (
+        <Suspense fallback={null}>
+          <MidtransModal
+            state={midtransState}
+            onClose={() => setMidtransState(null)}
+            onPaidSuccess={(tx) => {
+              setMidtransState(null);
+              setReceiptTx(tx);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <ReceiptModal transaction={receiptTx} onClose={() => setReceiptTx(null)} />
+      {receiptTx && (
+        <Suspense fallback={null}>
+          <ReceiptModal transaction={receiptTx} onClose={() => setReceiptTx(null)} />
+        </Suspense>
+      )}
     </div>
   );
 }

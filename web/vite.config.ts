@@ -45,6 +45,15 @@ export default defineConfig({
   plugins: [react(), generateVersionManifestPlugin()],
   build: {
     outDir: "dist",
-    sourcemap: false
-  }
+    sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "react-vendor": ["react", "react-dom"],
+          supabase: ["@supabase/supabase-js"],
+          scanner: ["html5-qrcode"],
+        },
+      },
+    },
+  },
 });

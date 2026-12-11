@@ -71,7 +71,12 @@ import {
   applyStockRestoreForDeletedTx,
   shouldRestoreStockOnDelete,
 } from "../utils/transactionRollback";
-import { DEFAULT_ACTION_PIN } from "../utils/roles";
+import { DEFAULT_ACTION_PIN, isAdminRole } from "../utils/roles";
+import {
+  getTransactionSyncWindow,
+  resolveSyncSections,
+  type LiveSyncSection,
+} from "../utils/syncScope";
 
 export interface ToastNotice {
   id: string;
@@ -282,6 +287,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
 
   const [employees, setEmployees] = useState<Employee[]>(DEMO_EMPLOYEES);
   const [currentUser, setCurrentUser] = useState<Employee | null>(null);
+  const currentUserRoleRef = useRef<Employee["role"] | undefined>(undefined);
+  currentUserRoleRef.current = currentUser?.role;
   const [categories, setCategories] = useState<Category[]>(DEMO_CATEGORIES);
   const [products, setProducts] = useState<Product[]>(DEMO_PRODUCTS);
   const [customers, setCustomers] = useState<Customer[]>(DEMO_CUSTOMERS);
@@ -528,8 +535,32 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
 
   // Load Supabase live data when authenticated
   const loadLiveOutletData = useCallback(
-    async (outletId: string) => {
+    async (
+      outletId: string,
+      options?: {
+        sections?: LiveSyncSection[];
+        roleOverride?: Employee["role"];
+        prefetchedProfiles?: Array<Record<string, unknown>>;
+      },
+    ) => {
       if (!supabase) return;
+      const wanted = resolveSyncSections(options?.sections);
+      const txWindow = getTransactionSyncWindow(
+        options?.roleOverride ?? currentUserRoleRef.current,
+      );
+      const fetchTransactions = () => {
+        let query = supabase
+          .from("transactions")
+          .select("*, transaction_items(*), payments(*)")
+          .eq("outlet_id", outletId)
+          .order("created_at", { ascending: false })
+          .limit(txWindow.limit);
+        if (txWindow.createdAfterIso) {
+          query = query.gte("created_at", txWindow.createdAfterIso);
+        }
+        return query;
+      };
+
       const [
         outletRes,
         catsRes,
@@ -540,42 +571,52 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         promoRes,
         txRes,
         shiftRes,
-        voidRes,
         profRes,
         attRes,
       ] = await Promise.all([
-        supabase.from("outlets").select("*").eq("id", outletId).maybeSingle(),
-        supabase.from("categories").select("*").eq("outlet_id", outletId).order("sort_order"),
-        supabase.from("products").select("*").eq("outlet_id", outletId).order("name"),
-        supabase.from("product_units").select("*").eq("outlet_id", outletId),
-        supabase.from("wholesale_tiers").select("*").eq("outlet_id", outletId),
-        supabase.from("customers").select("*").eq("outlet_id", outletId).order("name"),
-        supabase.from("promos").select("*").eq("outlet_id", outletId),
-        supabase
-          .from("transactions")
-          .select("*, transaction_items(*), payments(*)")
-          .eq("outlet_id", outletId)
-          .order("created_at", { ascending: false })
-          .limit(200),
-        supabase
-          .from("shifts")
-          .select("*")
-          .eq("outlet_id", outletId)
-          .order("opened_at", { ascending: false })
-          .limit(10),
-        supabase
-          .from("void_requests")
-          .select("*")
-          .eq("outlet_id", outletId)
-          .order("created_at", { ascending: false })
-          .limit(30),
-        supabase.from("profiles").select("*").eq("outlet_id", outletId).order("created_at"),
-        supabase
-          .from("attendances")
-          .select("*")
-          .eq("outlet_id", outletId)
-          .order("created_at", { ascending: false })
-          .limit(30),
+        wanted.has("outlets")
+          ? supabase.from("outlets").select("*").eq("id", outletId).maybeSingle()
+          : Promise.resolve({ data: null }),
+        wanted.has("catalog")
+          ? supabase.from("categories").select("*").eq("outlet_id", outletId).order("sort_order")
+          : Promise.resolve({ data: null }),
+        wanted.has("catalog")
+          ? supabase.from("products").select("*").eq("outlet_id", outletId).order("name")
+          : Promise.resolve({ data: null }),
+        wanted.has("catalog")
+          ? supabase.from("product_units").select("*").eq("outlet_id", outletId)
+          : Promise.resolve({ data: null }),
+        wanted.has("catalog")
+          ? supabase.from("wholesale_tiers").select("*").eq("outlet_id", outletId)
+          : Promise.resolve({ data: null }),
+        wanted.has("customers")
+          ? supabase.from("customers").select("*").eq("outlet_id", outletId).order("name")
+          : Promise.resolve({ data: null }),
+        wanted.has("promos")
+          ? supabase.from("promos").select("*").eq("outlet_id", outletId)
+          : Promise.resolve({ data: null }),
+        wanted.has("transactions") ? fetchTransactions() : Promise.resolve({ data: null }),
+        wanted.has("shifts")
+          ? supabase
+              .from("shifts")
+              .select("*")
+              .eq("outlet_id", outletId)
+              .order("opened_at", { ascending: false })
+              .limit(10)
+          : Promise.resolve({ data: null }),
+        options?.prefetchedProfiles
+          ? Promise.resolve({ data: options.prefetchedProfiles })
+          : wanted.has("profiles")
+            ? supabase.from("profiles").select("*").eq("outlet_id", outletId).order("created_at")
+            : Promise.resolve({ data: null }),
+        wanted.has("attendances")
+          ? supabase
+              .from("attendances")
+              .select("*")
+              .eq("outlet_id", outletId)
+              .order("created_at", { ascending: false })
+              .limit(20)
+          : Promise.resolve({ data: null }),
       ]);
 
       if (outletRes.data) {
@@ -742,35 +783,22 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         setActiveShift(mapped.find((s) => s.status === "open") || null);
         setShiftHistory(mapped.filter((s) => s.status === "closed"));
       }
-      if (voidRes.data) {
-        setVoidRequests(
-          voidRes.data.map((v) => ({
-            id: v.id,
-            transactionId: v.transaction_id,
-            invoiceNo: v.invoice_no,
-            requestedByName: v.requested_by_name,
-            reason: v.reason,
-            requestType: v.request_type,
-            amountIdr: Number(v.amount_idr),
-            status: v.status,
-            decidedBy: v.decided_by || undefined,
-            createdAt: v.created_at,
-          })),
-        );
-      }
       if (profRes.data && profRes.data.length > 0) {
         setEmployees(
-          profRes.data.map((p) => ({
-            id: p.id,
-            outletId: p.outlet_id,
-            fullName: p.full_name,
-            email: p.email || "",
-            phone: p.phone || "",
-            role: p.role,
-            pinCode: p.pin_code || "1234",
-            commissionBps: Number(p.commission_bps || 0),
-            isActive: p.is_active,
-          })),
+          profRes.data.map((p) => {
+            const row = p as Record<string, unknown>;
+            return {
+              id: String(row.id),
+              outletId: String(row.outlet_id),
+              fullName: String(row.full_name || ""),
+              email: String(row.email || ""),
+              phone: String(row.phone || ""),
+              role: (row.role as Employee["role"]) || "cashier",
+              pinCode: String(row.pin_code || "1234"),
+              commissionBps: Number(row.commission_bps || 0),
+              isActive: Boolean(row.is_active ?? true),
+            };
+          }),
         );
       }
       if (attRes.data) {
@@ -863,13 +891,13 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         const primaryOutlet = mappedOutlets[0];
         setOutlets(mappedOutlets);
         setActiveOutletId(primaryOutlet.id);
-        await loadLiveOutletData(primaryOutlet.id);
 
-        // Ambil peran (role) asli user yang sedang login dari tabel profiles
+        // Ambil peran (role) asli user lebih dulu (1 query saja, sekaligus dipakai loadLiveOutletData)
         const { data: profRows } = await supabase
           .from("profiles")
           .select("*")
-          .eq("outlet_id", primaryOutlet.id);
+          .eq("outlet_id", primaryOutlet.id)
+          .order("created_at");
 
         const userEmail = (user.email || "").toLowerCase();
         const myProfRow = (profRows || []).find(
@@ -904,6 +932,11 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
               commissionBps: 0,
               isActive: true,
             };
+
+        await loadLiveOutletData(primaryOutlet.id, {
+          roleOverride: resolvedProfile.role,
+          prefetchedProfiles: (profRows as Array<Record<string, unknown>> | null) || undefined,
+        });
 
         if (deviceInfo.fcmToken) {
           await supabase.from("fcm_tokens").upsert(
@@ -968,31 +1001,49 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     };
   }, [supabase, notify]);
 
-  // Realtime listener untuk sinkronisasi 1 database bersama di banyak HP secara real-time
+  // Realtime listener selektif: hanya memuat ulang tabel/bagian yang berubah
   useEffect(() => {
     if (!supabase || !supabaseUserId || !activeOutlet?.id) return;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    const scheduleSync = () => {
+    const dirtySections = new Set<LiveSyncSection>();
+    const scheduleSync = (...sections: LiveSyncSection[]) => {
+      for (const s of sections) dirtySections.add(s);
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
-        loadLiveOutletData(activeOutlet.id);
+        const toSync = Array.from(dirtySections);
+        dirtySections.clear();
+        void loadLiveOutletData(activeOutlet.id, { sections: toSync });
       }, 300);
     };
 
     const filter = `outlet_id=eq.${activeOutlet.id}`;
     const channel = supabase
       .channel(`pos-live-${activeOutlet.id}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "products", filter }, scheduleSync)
-      .on("postgres_changes", { event: "*", schema: "public", table: "categories", filter }, scheduleSync)
-      .on("postgres_changes", { event: "*", schema: "public", table: "transactions", filter }, scheduleSync)
-      .on("postgres_changes", { event: "*", schema: "public", table: "shifts", filter }, scheduleSync)
-      .on("postgres_changes", { event: "*", schema: "public", table: "customers", filter }, scheduleSync)
-      .on("postgres_changes", { event: "*", schema: "public", table: "promos", filter }, scheduleSync)
-      .on("postgres_changes", { event: "*", schema: "public", table: "profiles", filter }, scheduleSync)
+      .on("postgres_changes", { event: "*", schema: "public", table: "products", filter }, () =>
+        scheduleSync("catalog"),
+      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "categories", filter }, () =>
+        scheduleSync("catalog"),
+      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "transactions", filter }, () =>
+        scheduleSync("transactions"),
+      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "shifts", filter }, () =>
+        scheduleSync("shifts"),
+      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "customers", filter }, () =>
+        scheduleSync("customers"),
+      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "promos", filter }, () =>
+        scheduleSync("promos"),
+      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "profiles", filter }, () =>
+        scheduleSync("profiles"),
+      )
       .on(
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "outlets", filter: `id=eq.${activeOutlet.id}` },
-        scheduleSync,
+        () => scheduleSync("outlets"),
       )
       .on(
         "postgres_changes",
@@ -1002,21 +1053,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           if (row.status === "settled") {
             notify("success", `Pembayaran Midtrans ${row.midtrans_order_id || ""} LUNAS!`);
           }
-          scheduleSync();
-        },
-      )
-      .on(
-        "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "void_requests", filter },
-        (payload) => {
-          const row = payload.new as Record<string, unknown>;
-          if (row.status !== "pending") {
-            notify(
-              row.status === "approved" ? "success" : "warning",
-              `Void ${row.invoice_no}: ${row.status === "approved" ? "DISETUJUI" : "DITOLAK"} oleh ${row.decided_by || "Owner"}`,
-            );
-          }
-          scheduleSync();
+          scheduleSync("transactions");
         },
       )
       .subscribe();
@@ -1034,7 +1071,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     const syncOnResume = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       const now = Date.now();
-      if (now - lastSyncAt < 2500) return;
+      if (now - lastSyncAt < 8000) return;
       lastSyncAt = now;
       void loadLiveOutletData(activeOutlet.id);
     };
@@ -1045,6 +1082,19 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       document.removeEventListener("visibilitychange", syncOnResume);
     };
   }, [supabase, supabaseUserId, isOnline, activeOutlet?.id, loadLiveOutletData]);
+
+  // Bila operator berganti lewat PIN dari Staff ke Admin, tarik riwayat transaksi lengkap
+  const prevIsAdminRef = useRef<boolean>(false);
+  useEffect(() => {
+    const nowAdmin = isAdminRole(currentUser?.role);
+    const becameAdmin = nowAdmin && !prevIsAdminRef.current;
+    prevIsAdminRef.current = nowAdmin;
+    if (!becameAdmin || !supabase || !supabaseUserId || !isOnline || !activeOutlet?.id) return;
+    void loadLiveOutletData(activeOutlet.id, {
+      sections: ["transactions"],
+      roleOverride: currentUser?.role,
+    });
+  }, [currentUser?.role, supabase, supabaseUserId, isOnline, activeOutlet?.id, loadLiveOutletData]);
 
   const saveIntegrations = useCallback(
     (next: Partial<RuntimeIntegrations>) => {
