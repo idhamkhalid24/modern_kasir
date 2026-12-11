@@ -240,7 +240,7 @@ export function LayoutShell({
             </span>
             {isDemoMode && (
               <span className="rounded-pill bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-warning">
-                Mode Demo (Isi Supabase di Pengaturan untuk Cloud Live)
+                Mode Demo Lokal (Login Akun untuk Cloud Live)
               </span>
             )}
           </div>

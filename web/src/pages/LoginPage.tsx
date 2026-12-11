@@ -9,7 +9,6 @@ export function LoginPage() {
     loginWithPin,
     loginDemoUser,
     loginWithSupabaseEmail,
-    registerOwnerSupabase,
     logout,
     supabaseConnected,
     cloudSessionActive,
@@ -26,11 +25,8 @@ export function LoginPage() {
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState("");
 
-  const [isRegister, setIsRegister] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [fullName, setFullName] = useState("");
-  const [outletName, setOutletName] = useState("");
   const [authMsg, setAuthMsg] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -50,9 +46,7 @@ export function LoginPage() {
     e.preventDefault();
     setLoading(true);
     setAuthMsg("");
-    const res = isRegister
-      ? await registerOwnerSupabase(email, password, fullName, outletName)
-      : await loginWithSupabaseEmail(email, password);
+    const res = await loginWithSupabaseEmail(email, password);
     setLoading(false);
     if (!res.ok || res.error) {
       setAuthMsg(res.error || "Terjadi kesalahan");
@@ -101,53 +95,14 @@ export function LoginPage() {
             )}
 
             <div className="rounded-md border border-border bg-bg p-3 text-xs text-text-muted">
-              {isRegister ? (
-                <div className="flex items-start gap-2">
-                  <Store className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                  <span>
-                    <b>Daftar Toko Baru (Khusus Owner)</b>. Setelah masuk, Anda bisa membuatkan akun
-                    login untuk masing-masing karyawan di menu <b>Karyawan</b>.
-                  </span>
-                </div>
-              ) : (
-                <div className="flex items-start gap-2">
-                  <Users className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                  <span>
-                    <b>Login Owner &amp; Karyawan:</b> Masukkan <b>Email &amp; Password</b> Anda.
-                    Menu akan otomatis menyesuaikan peran (<b>Owner / Kasir / Gudang</b>).
-                  </span>
-                </div>
-              )}
+              <div className="flex items-start gap-2">
+                <Users className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                <span>
+                  <b>Login Owner &amp; Karyawan:</b> Masukkan <b>Email &amp; Password</b> Anda.
+                  Menu akan otomatis menyesuaikan peran (<b>Owner / Kasir / Gudang</b>).
+                </span>
+              </div>
             </div>
-
-            {isRegister && (
-              <>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-text-muted">
-                    Nama Lengkap Owner
-                  </label>
-                  <input
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Contoh: Idham Pratama"
-                    className="w-full rounded-md border border-border-input px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-text-muted">
-                    Nama Toko / Minimarket
-                  </label>
-                  <input
-                    required
-                    value={outletName}
-                    onChange={(e) => setOutletName(e.target.value)}
-                    placeholder="Contoh: Toko Berkah Jaya"
-                    className="w-full rounded-md border border-border-input px-3 py-2 text-sm"
-                  />
-                </div>
-              </>
-            )}
 
             <div>
               <label className="mb-1 block text-xs font-medium text-text-muted">Email</label>
@@ -182,35 +137,13 @@ export function LoginPage() {
               className="flex w-full items-center justify-center gap-2 rounded-md bg-accent py-2.5 text-sm font-semibold text-on-accent disabled:opacity-50"
             >
               <Cloud className="h-4 w-4" />
-              <span>
-                {loading
-                  ? "Memproses..."
-                  : isRegister
-                    ? "Daftar Toko Baru (Owner)"
-                    : "Masuk (Owner / Staf)"}
-              </span>
+              <span>{loading ? "Memproses..." : "Masuk (Owner / Staf)"}</span>
             </button>
 
-            <div className="space-y-1.5 border-t border-border pt-3 text-center">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsRegister(!isRegister);
-                  setAuthMsg("");
-                }}
-                className="text-xs font-semibold text-accent hover:underline"
-              >
-                {isRegister
-                  ? "Sudah punya akun Owner / Staf? Login di sini"
-                  : "Owner baru? Daftar Toko Pertama di sini"}
-              </button>
-              {!isRegister && (
-                <p className="text-[11px] text-text-muted">
-                  Untuk <b>Karyawan</b>: jangan daftar toko baru — minta Owner membuatkan Email
-                  &amp; Password Anda dari menu <b>Karyawan</b>.
-                </p>
-              )}
-            </div>
+            <p className="border-t border-border pt-3 text-center text-[11px] text-text-muted">
+              Pendaftaran toko publik dinonaktifkan. Untuk staf baru, minta Owner membuatkan akun
+              Email &amp; Password dari menu <b>Karyawan</b>.
+            </p>
           </form>
         )}
 

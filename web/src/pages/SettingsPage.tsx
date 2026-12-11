@@ -26,6 +26,8 @@ import {
 export function SettingsPage() {
   const {
     currentUser,
+    isDemoMode,
+    supabaseConnected,
     brand,
     deviceInfo,
     updateState,
@@ -142,6 +144,8 @@ export function SettingsPage() {
   };
 
   const canManageAdminSettings = isAdminRole(currentUser?.role);
+  const canManageBackendCredentials =
+    canManageAdminSettings && (!isDemoMode || !supabaseConnected);
 
   return (
     <div className="space-y-5 p-4 lg:p-6">
@@ -159,9 +163,8 @@ export function SettingsPage() {
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* 1. Kredensial Supabase, Midtrans, GitHub (Khusus Owner/Manager) */}
-        {canManageAdminSettings && (
-        <>
+        {/* 1. Kredensial Supabase, Midtrans, GitHub (Khusus Owner/Manager Cloud, atau saat server belum terisi) */}
+        {canManageBackendCredentials ? (
         <form
           onSubmit={handleSaveBackend}
           className="space-y-3 rounded-lg border border-border bg-surface p-5 shadow-card"
@@ -255,8 +258,21 @@ export function SettingsPage() {
             Simpan Koneksi Backend
           </button>
         </form>
+        ) : canManageAdminSettings ? (
+          <div className="space-y-2 rounded-lg border border-border bg-surface p-5 shadow-card">
+            <div className="flex items-center gap-2 font-bold text-text">
+              <Database className="h-5 w-5 text-accent" />
+              <span>Koneksi Server &amp; Integrasi</span>
+            </div>
+            <p className="text-xs text-text-muted">
+              Kredensial Supabase &amp; Midtrans disembunyikan pada <b>Mode Demo</b> demi keamanan.
+              Silakan login dengan akun <b>Owner Cloud</b> untuk melihat atau mengubah pengaturan server.
+            </p>
+          </div>
+        ) : null}
 
         {/* 2. Info Toko, Struk & Telegram Chat ID */}
+        {canManageAdminSettings && (
         <form
           onSubmit={handleSaveOutlet}
           className="space-y-3 rounded-lg border border-border bg-surface p-5 shadow-card"
@@ -347,7 +363,6 @@ export function SettingsPage() {
             Simpan Pengaturan Toko
           </button>
         </form>
-        </>
         )}
 
         {/* 3. Printer Thermal & Perangkat */}
