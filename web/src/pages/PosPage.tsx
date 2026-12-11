@@ -117,6 +117,16 @@ export function PosPage() {
     });
   }, [rankedProducts, activeCategory, search]);
 
+  const cartLinesByProduct = useMemo(() => {
+    const map = new Map<string, typeof cart>();
+    for (const item of cart) {
+      const list = map.get(item.productId) || [];
+      list.push(item);
+      map.set(item.productId, list);
+    }
+    return map;
+  }, [cart]);
+
   const handleBarcodeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!barcodeInput.trim()) return;
@@ -316,7 +326,10 @@ export function PosPage() {
               </button>
               <button
                 type="button"
-                onClick={clearCart}
+                onClick={() => {
+                  clearCart();
+                  setMobileCartOpen(false);
+                }}
                 title="Kosongkan keranjang"
                 className="rounded-md border border-border p-1.5 text-text-muted hover:bg-red-50 hover:text-danger"
               >
@@ -621,7 +634,7 @@ export function PosPage() {
         </div>
 
         {/* Product Grid */}
-        <div className="flex-1 overflow-y-auto p-3">
+        <div className={`flex-1 overflow-y-auto p-3 ${cart.length > 0 ? "pb-24 lg:pb-3" : ""}`}>
           {filteredProducts.length === 0 ? (
             <div className="flex h-48 flex-col items-center justify-center text-center text-text-muted">
               <p className="text-sm font-medium">Produk tidak ditemukan</p>
@@ -631,11 +644,19 @@ export function PosPage() {
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4">
               {filteredProducts.map(({ product: p, isBestSeller }: { product: Product; isBestSeller: boolean }) => {
                 const isLow = p.stockQty <= p.minStock;
+                const productLines = cartLinesByProduct.get(p.id) || [];
+                const baseLine = productLines.find((line) => line.unitId === "base");
+                const activeLine = baseLine || productLines[0] || null;
+                const inCart = productLines.length > 0;
                 return (
                   <div
                     key={p.id}
                     className={`flex flex-col justify-between rounded-md border bg-surface p-3 shadow-card transition hover:border-accent ${
-                      isBestSeller ? "border-amber-300" : "border-border"
+                      inCart
+                        ? "border-accent ring-1 ring-accent/30"
+                        : isBestSeller
+                          ? "border-amber-300"
+                          : "border-border"
                     }`}
                   >
                     <button
@@ -683,6 +704,30 @@ export function PosPage() {
                       )}
                     </button>
 
+                    {activeLine && (
+                      <div className="mt-2 flex items-center justify-between gap-1 rounded-md border border-accent/20 bg-teal-50/60 px-1.5 py-1">
+                        <button
+                          type="button"
+                          onClick={() => updateCartItem(activeLine.lineId, { qty: activeLine.qty - 1 })}
+                          aria-label={`Kurangi ${p.name}`}
+                          className="flex h-7 w-7 items-center justify-center rounded-sm bg-surface text-danger shadow-sm hover:bg-red-50 active:scale-95"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="truncate px-1 font-mono text-xs font-bold text-accent">
+                          {formatQty(activeLine.qty)} {activeLine.unitName}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => addToCart(p, activeLine.unitId, 1)}
+                          aria-label={`Tambah ${p.name}`}
+                          className="flex h-7 w-7 items-center justify-center rounded-sm bg-accent text-on-accent shadow-sm hover:opacity-90 active:scale-95"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+
                     {p.units.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1 border-t border-border pt-2">
                         {p.units.map((u) => (
@@ -713,20 +758,33 @@ export function PosPage() {
 
       {/* Floating Cart Button on Android/Mobile (< 1024px) */}
       {cart.length > 0 && (
-        <div className="fixed bottom-16 left-3 right-3 z-20 lg:hidden">
+        <div className="fixed bottom-16 left-3 right-3 z-20 flex items-center gap-2 lg:hidden">
+          <button
+            type="button"
+            onClick={() => {
+              clearCart();
+              notify("info", "Keranjang dibatalkan");
+            }}
+            aria-label="Batalkan dan kosongkan keranjang"
+            title="Batalkan / Kosongkan keranjang"
+            className="flex h-12 shrink-0 items-center justify-center gap-1 rounded-lg border border-red-200 bg-surface px-3 text-xs font-bold text-danger shadow-pop active:scale-95"
+          >
+            <X className="h-4 w-4" />
+            <span>Batal</span>
+          </button>
           <button
             type="button"
             onClick={() => setMobileCartOpen(true)}
-            className="flex w-full items-center justify-between rounded-lg bg-accent px-4 py-3 text-on-accent shadow-pop"
+            className="flex h-12 min-w-0 flex-1 items-center justify-between gap-2 rounded-lg bg-accent px-3.5 text-on-accent shadow-pop active:scale-[0.99]"
           >
-            <div className="flex items-center gap-2">
-              <ShoppingBag className="h-5 w-5" />
+            <div className="flex shrink-0 items-center gap-1.5">
+              <ShoppingBag className="h-4 w-4" />
               <span className="text-sm font-bold">{formatQty(cartTotals.itemCount)} Item</span>
             </div>
-            <span className="font-mono text-base font-bold">
+            <span className="truncate font-mono text-sm font-bold">
               {isNegotiableMode
-                ? "Isi Total & Bayar ->"
-                : `${formatRupiah(cartTotals.totalIdr)} -> Bayar`}
+                ? "Buka Keranjang ->"
+                : `${formatRupiah(cartTotals.totalIdr)} · Buka ->`}
             </span>
           </button>
         </div>

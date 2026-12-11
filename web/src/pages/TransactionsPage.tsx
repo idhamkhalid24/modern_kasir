@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Check, Printer, RotateCcw, Search, Send, Trash2, X } from "lucide-react";
+import { Printer, Search, Trash2 } from "lucide-react";
 import { ReceiptModal } from "../components/ReceiptModal";
 import { usePos } from "../context/PosContext";
 import type { Transaction } from "../types/pos";
@@ -11,10 +11,7 @@ import { shouldRestoreStockOnDelete } from "../utils/transactionRollback";
 export function TransactionsPage() {
   const {
     transactions,
-    voidRequests,
     currentUser,
-    requestVoidOrRefund,
-    localApproveVoid,
     deleteTransaction,
     simulateMidtransSettled,
     confirmActionPin,
@@ -25,9 +22,6 @@ export function TransactionsPage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [dateFilter, setDateFilter] = useState<"all" | "today">("all");
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
-  const [voidTarget, setVoidTarget] = useState<Transaction | null>(null);
-  const [voidType, setVoidType] = useState<"void" | "refund">("void");
-  const [voidReason, setVoidReason] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -37,13 +31,6 @@ export function TransactionsPage() {
     () => getVisibleTransactionsForUser(transactions, currentUser),
     [transactions, currentUser],
   );
-
-  const visiblePendingVoids = useMemo(() => {
-    const pending = voidRequests.filter((v) => v.status === "pending");
-    if (isAdmin) return pending;
-    const visibleTxIds = new Set(baseTransactions.map((t) => t.id));
-    return pending.filter((v) => visibleTxIds.has(v.transactionId));
-  }, [voidRequests, isAdmin, baseTransactions]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -63,8 +50,8 @@ export function TransactionsPage() {
     const map: Record<Transaction["status"], { label: string; cls: string }> = {
       paid: { label: "Lunas", cls: "bg-emerald-50 text-success" },
       pending_payment: { label: "Menunggu Bayar", cls: "bg-amber-50 text-warning" },
-      void_requested: { label: "Menunggu Void", cls: "bg-amber-100 text-warning" },
-      voided: { label: "Void", cls: "bg-red-50 text-danger" },
+      void_requested: { label: "Dibatalkan", cls: "bg-amber-100 text-warning" },
+      voided: { label: "Dibatalkan", cls: "bg-red-50 text-danger" },
       refunded: { label: "Refund", cls: "bg-red-50 text-danger" },
     };
     const item = map[status];
@@ -79,10 +66,10 @@ export function TransactionsPage() {
     <div className="space-y-4 p-4 lg:p-6">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-lg font-bold text-text">Riwayat Transaksi & Void</h1>
+          <h1 className="text-lg font-bold text-text">Riwayat Transaksi</h1>
           <p className="text-xs text-text-muted">
             {isAdmin
-              ? "Admin melihat seluruh riwayat transaksi (hari ini & sebelumnya). Cetak ulang struk, ajukan Void/Refund, atau hapus transaksi."
+              ? "Admin melihat seluruh riwayat transaksi (hari ini & sebelumnya). Cetak ulang struk atau hapus transaksi."
               : `Menampilkan transaksi hari ini oleh ${currentUser?.fullName || "Anda"}.`}
           </p>
         </div>
@@ -114,61 +101,9 @@ export function TransactionsPage() {
             <option value="all">Semua</option>
             <option value="paid">Lunas</option>
             <option value="pending_payment">Menunggu Bayar</option>
-            <option value="void_requested">Menunggu Approval</option>
-            <option value="voided">Void / Refund</option>
           </select>
         </div>
       </div>
-
-      {/* Pending Void Approvals Panel */}
-      {visiblePendingVoids.length > 0 && (
-        <div className="rounded-lg border border-amber-300 bg-amber-50 p-4">
-          <h2 className="mb-2 text-sm font-bold text-warning">
-            Menunggu Persetujuan Void / Refund Owner (via Telegram Bot)
-          </h2>
-          <div className="space-y-2">
-            {visiblePendingVoids.map((v) => (
-                <div
-                  key={v.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-surface p-3 text-sm"
-                >
-                  <div>
-                    <div className="font-semibold text-text">
-                      {v.invoiceNo} - {formatRupiah(v.amountIdr)} ({v.requestType.toUpperCase()})
-                    </div>
-                    <div className="text-xs text-text-muted">
-                      Oleh {v.requestedByName} | Alasan: {v.reason}
-                    </div>
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (!(await confirmActionPin(`Setujui ${v.requestType} ${v.invoiceNo}`))) return;
-                        await localApproveVoid(v.id, true);
-                      }}
-                      className="flex items-center gap-1 rounded-md bg-success px-3 py-1.5 text-xs font-semibold text-white"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      <span>Setujui {isDemoMode ? "(Demo)" : ""}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (!(await confirmActionPin(`Tolak ${v.requestType} ${v.invoiceNo}`))) return;
-                        await localApproveVoid(v.id, false);
-                      }}
-                      className="flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-danger"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      <span>Tolak</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
-          </div>
-        </div>
-      )}
 
       {/* Mobile Card List (Tanpa geser samping di HP) */}
       <div className="space-y-2.5 md:hidden">
@@ -231,20 +166,6 @@ export function TransactionsPage() {
                   <Printer className="h-3.5 w-3.5" />
                   <span>Cetak Struk</span>
                 </button>
-                {tx.status === "paid" && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVoidTarget(tx);
-                      setVoidType("void");
-                      setVoidReason("");
-                    }}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 py-2 text-xs font-semibold text-warning"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Void</span>
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => setDeleteTarget(tx)}
@@ -329,20 +250,6 @@ export function TransactionsPage() {
                           <Printer className="h-3.5 w-3.5" />
                           <span>Struk</span>
                         </button>
-                        {tx.status === "paid" && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setVoidTarget(tx);
-                              setVoidType("void");
-                              setVoidReason("");
-                            }}
-                            className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-warning"
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" />
-                            <span>Void</span>
-                          </button>
-                        )}
                         <button
                           type="button"
                           onClick={() => setDeleteTarget(tx)}
@@ -361,68 +268,6 @@ export function TransactionsPage() {
         </div>
       </div>
 
-      {/* Void Request Modal */}
-      {voidTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-lg bg-surface p-5 shadow-pop">
-            <h3 className="mb-1 text-base font-bold text-text">
-              Ajukan Void / Refund ({voidTarget.invoiceNo})
-            </h3>
-            <p className="mb-3 text-xs text-text-muted">
-              Permintaan akan dikirim ke Bot Telegram Owner dengan tombol Setujui / Tolak.
-            </p>
-            <div className="mb-3 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setVoidType("void")}
-                className={`rounded-md border py-2 text-xs font-semibold ${
-                  voidType === "void" ? "border-accent bg-teal-50 text-accent" : "border-border"
-                }`}
-              >
-                Void (Batal Transaksi)
-              </button>
-              <button
-                type="button"
-                onClick={() => setVoidType("refund")}
-                className={`rounded-md border py-2 text-xs font-semibold ${
-                  voidType === "refund" ? "border-accent bg-teal-50 text-accent" : "border-border"
-                }`}
-              >
-                Refund (Pengembalian Dana)
-              </button>
-            </div>
-            <textarea
-              rows={3}
-              value={voidReason}
-              onChange={(e) => setVoidReason(e.target.value)}
-              placeholder="Tuliskan alasan void/refund (wajib untuk audit owner)..."
-              className="mb-4 w-full rounded-md border border-border-input p-2.5 text-sm"
-            />
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!(await confirmActionPin(`Ajukan ${voidType} ${voidTarget.invoiceNo}`))) return;
-                  await requestVoidOrRefund(voidTarget.id, voidType, voidReason);
-                  setVoidTarget(null);
-                }}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-danger py-2.5 text-sm font-semibold text-white"
-              >
-                <Send className="h-4 w-4" />
-                <span>Kirim ke Telegram Owner</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setVoidTarget(null)}
-                className="rounded-md border border-border px-4 py-2.5 text-sm"
-              >
-                Batal
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Delete Confirmation Modal */}
       {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
@@ -436,7 +281,7 @@ export function TransactionsPage() {
                 ? "Transaksi akan dihapus dari riwayat, omzet shift disesuaikan, dan stok barang di bawah ini akan dikembalikan otomatis:"
                 : deleteTarget.status === "pending_payment"
                   ? "Transaksi belum lunas ini akan dihapus dari riwayat (stok tidak berubah karena belum terpotong)."
-                  : "Transaksi yang sudah void/refund ini akan dihapus dari riwayat (stok sudah dikembalikan sebelumnya)."}
+                  : "Transaksi yang sudah dibatalkan ini akan dihapus dari riwayat (stok tidak berubah)."}
             </p>
             <div className="mb-4 max-h-40 space-y-1.5 overflow-y-auto rounded-md border border-border bg-bg p-3 text-xs">
               <div className="flex justify-between font-semibold text-text">
