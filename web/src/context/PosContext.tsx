@@ -60,6 +60,13 @@ import {
   generateInvoiceNo,
   generateUuid,
 } from "../utils/pricing";
+import {
+  aggregateRestoredStockByProduct,
+  applyCustomerRollback,
+  applyShiftRollback,
+  applyStockRestoreForDeletedTx,
+  shouldRestoreStockOnDelete,
+} from "../utils/transactionRollback";
 
 export interface ToastNotice {
   id: string;
@@ -171,6 +178,9 @@ interface PosContextValue {
     reason: string,
   ) => Promise<{ ok: boolean; message: string }>;
   localApproveVoid: (voidId: string, approve: boolean) => Promise<void>;
+  deleteTransaction: (
+    transactionId: string,
+  ) => Promise<{ ok: boolean; message: string; stockRestored?: boolean }>;
 
   stockMovements: StockMovement[];
   recordStockOpname: (productId: string, physicalQty: number, note: string) => Promise<void>;
@@ -1931,6 +1941,266 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     [voidRequests, transactions, supabase, supabaseUserId, currentUser?.fullName, notify],
   );
 
+  const deleteTransaction = useCallback(
+    async (transactionId: string) => {
+      const tx = transactions.find((t) => t.id === transactionId);
+      if (!tx) return { ok: false, message: "Transaksi tidak ditemukan" };
+
+      const actorName = currentUser?.fullName || "Staf";
+      const isCloudSession = Boolean(supabase && supabaseUserId);
+
+      if (tx.synced && isCloudSession && !isOnline) {
+        const msg = "Perlu koneksi internet untuk menghapus transaksi Cloud yang sudah tersinkron.";
+        notify("warning", msg);
+        return { ok: false, message: msg };
+      }
+
+      let stockRestored = shouldRestoreStockOnDelete(tx.status);
+
+      if (supabase && supabaseUserId && isOnline && tx.synced) {
+        const rpcRes = await supabase.rpc("delete_pos_transaction", {
+          p_outlet_id: activeOutlet.id,
+          p_transaction_id: tx.id,
+          p_client_tx_id: tx.clientTxId,
+          p_deleted_by: actorName,
+        });
+
+        if (rpcRes.error) {
+          const errMsg = rpcRes.error.message || "";
+          const missingRpc =
+            rpcRes.error.code === "PGRST202" ||
+            errMsg.includes("delete_pos_transaction") ||
+            errMsg.includes("Could not find the function");
+
+          if (!missingRpc) {
+            notify("danger", `Gagal menghapus transaksi: ${errMsg}`);
+            return { ok: false, message: errMsg };
+          }
+
+          // Fallback jika RPC delete_pos_transaction belum dijalankan di Supabase SQL Editor
+          let { data: liveTx, error: fetchErr } = await supabase
+            .from("transactions")
+            .select(
+              "id, status, shift_id, customer_id, total_idr, invoice_no, payment_method, transaction_items(product_id, qty, conversion_qty, base_qty_deducted), payments(provider, amount_idr)",
+            )
+            .eq("outlet_id", activeOutlet.id)
+            .eq("client_tx_id", tx.clientTxId)
+            .maybeSingle();
+
+          if (!liveTx && !fetchErr) {
+            const byIdRes = await supabase
+              .from("transactions")
+              .select(
+                "id, status, shift_id, customer_id, total_idr, invoice_no, payment_method, transaction_items(product_id, qty, conversion_qty, base_qty_deducted), payments(provider, amount_idr)",
+              )
+              .eq("outlet_id", activeOutlet.id)
+              .eq("id", tx.id)
+              .maybeSingle();
+            liveTx = byIdRes.data;
+            fetchErr = byIdRes.error;
+          }
+
+          if (fetchErr) {
+            notify("danger", `Gagal membaca transaksi di cloud: ${fetchErr.message}`);
+            return { ok: false, message: fetchErr.message };
+          }
+
+          if (!liveTx) {
+            setTransactions((prev) =>
+              prev.filter((item) => item.id !== tx.id && item.clientTxId !== tx.clientTxId),
+            );
+            setVoidRequests((prev) =>
+              prev.filter((v) => v.transactionId !== tx.id && v.invoiceNo !== tx.invoiceNo),
+            );
+            await loadLiveOutletData(activeOutlet.id);
+            notify("info", `Transaksi ${tx.invoiceNo} sudah terhapus di server.`);
+            return { ok: true, message: "Transaksi sudah terhapus di server", stockRestored: false };
+          }
+
+          const { data: deletedRows, error: delErr } = await supabase
+            .from("transactions")
+            .delete()
+            .eq("id", liveTx.id)
+            .eq("outlet_id", activeOutlet.id)
+            .select("id");
+
+          if (delErr) {
+            notify("danger", `Gagal menghapus transaksi: ${delErr.message}`);
+            return { ok: false, message: delErr.message };
+          }
+
+          if (deletedRows && deletedRows.length > 0 && shouldRestoreStockOnDelete(liveTx.status)) {
+            stockRestored = true;
+            const liveItems = (liveTx.transaction_items || []) as Array<{
+              product_id: string | null;
+              qty: number;
+              conversion_qty: number;
+              base_qty_deducted: number;
+            }>;
+            const restoredMap = aggregateRestoredStockByProduct(
+              liveItems.map((i) => ({
+                productId: i.product_id || "",
+                productName: "",
+                sku: "",
+                unitName: "",
+                conversionQty: Number(i.conversion_qty || 1),
+                qty: Number(i.qty || 0),
+                baseQtyDeducted: Number(i.base_qty_deducted || 0),
+                unitPriceIdr: 0,
+                costPriceIdr: 0,
+                discountIdr: 0,
+                subtotalIdr: 0,
+                isCustomPrice: false,
+              })),
+            );
+
+            for (const [productId, restoreQty] of Object.entries(restoredMap)) {
+              const { data: prodRow } = await supabase
+                .from("products")
+                .select("stock_qty")
+                .eq("id", productId)
+                .eq("outlet_id", activeOutlet.id)
+                .maybeSingle();
+              if (prodRow) {
+                const stockBefore = Number(prodRow.stock_qty);
+                const stockAfter = Math.round((stockBefore + restoreQty) * 1000) / 1000;
+                await supabase
+                  .from("products")
+                  .update({ stock_qty: stockAfter, updated_at: new Date().toISOString() })
+                  .eq("id", productId)
+                  .eq("outlet_id", activeOutlet.id);
+                await supabase.from("stock_movements").insert({
+                  outlet_id: activeOutlet.id,
+                  product_id: productId,
+                  ref_type: "void",
+                  ref_id: liveTx.id,
+                  qty_delta: restoreQty,
+                  stock_before: stockBefore,
+                  stock_after: stockAfter,
+                  note: `Hapus transaksi ${liveTx.invoice_no}`,
+                  created_by: actorName,
+                });
+              }
+            }
+
+            const livePays = (liveTx.payments || []) as Array<{ provider: string; amount_idr: number }>;
+            let cashSub = 0;
+            let nonCashSub = 0;
+            if (livePays.length > 0) {
+              for (const p of livePays) {
+                if (p.provider === "cash") cashSub += Number(p.amount_idr || 0);
+                else nonCashSub += Number(p.amount_idr || 0);
+              }
+            } else if (liveTx.payment_method === "cash") {
+              cashSub = Number(liveTx.total_idr || 0);
+            } else {
+              nonCashSub = Number(liveTx.total_idr || 0);
+            }
+
+            if (liveTx.shift_id) {
+              const { data: shiftRow } = await supabase
+                .from("shifts")
+                .select("cash_sales_idr, non_cash_sales_idr, expected_cash_idr")
+                .eq("id", liveTx.shift_id)
+                .eq("outlet_id", activeOutlet.id)
+                .maybeSingle();
+              if (shiftRow) {
+                await supabase
+                  .from("shifts")
+                  .update({
+                    cash_sales_idr: Math.max(0, Number(shiftRow.cash_sales_idr) - cashSub),
+                    non_cash_sales_idr: Math.max(0, Number(shiftRow.non_cash_sales_idr) - nonCashSub),
+                    expected_cash_idr: Math.max(0, Number(shiftRow.expected_cash_idr) - cashSub),
+                  })
+                  .eq("id", liveTx.shift_id)
+                  .eq("outlet_id", activeOutlet.id);
+              }
+            }
+
+            if (liveTx.customer_id) {
+              const { data: custRow } = await supabase
+                .from("customers")
+                .select("total_spent_idr, points")
+                .eq("id", liveTx.customer_id)
+                .eq("outlet_id", activeOutlet.id)
+                .maybeSingle();
+              if (custRow) {
+                const totalIdr = Number(liveTx.total_idr || 0);
+                await supabase
+                  .from("customers")
+                  .update({
+                    total_spent_idr: Math.max(0, Number(custRow.total_spent_idr) - totalIdr),
+                    points: Math.max(0, Number(custRow.points) - Math.floor(totalIdr / 10000)),
+                    updated_at: new Date().toISOString(),
+                  })
+                  .eq("id", liveTx.customer_id)
+                  .eq("outlet_id", activeOutlet.id);
+              }
+            }
+          } else {
+            stockRestored = false;
+          }
+        } else {
+          stockRestored = Boolean(rpcRes.data?.stock_restored);
+        }
+
+        setTransactions((prev) =>
+          prev.filter((item) => item.id !== tx.id && item.clientTxId !== tx.clientTxId),
+        );
+        setOfflineQueue((prev) => prev.filter((item) => item.clientTxId !== tx.clientTxId));
+        setVoidRequests((prev) =>
+          prev.filter((v) => v.transactionId !== tx.id && v.invoiceNo !== tx.invoiceNo),
+        );
+        await loadLiveOutletData(activeOutlet.id);
+
+        const msg = stockRestored
+          ? `Transaksi ${tx.invoiceNo} dihapus & stok dikembalikan.`
+          : `Transaksi ${tx.invoiceNo} dihapus dari riwayat.`;
+        notify("success", msg);
+        return { ok: true, message: msg, stockRestored };
+      }
+
+      // Mode lokal / Demo / transaksi offline yang belum tersinkron ke cloud
+      const { nextProducts, movements } = applyStockRestoreForDeletedTx(
+        products,
+        tx,
+        actorName,
+        generateUuid,
+      );
+      setProducts(nextProducts);
+      if (movements.length > 0) {
+        setStockMovements((prev) => [...movements, ...prev]);
+      }
+      setActiveShift((prev) => (prev ? applyShiftRollback(prev, tx) : prev));
+      setShiftHistory((prev) => prev.map((s) => applyShiftRollback(s, tx)));
+      setCustomers((prev) => prev.map((c) => applyCustomerRollback(c, tx)));
+      setTransactions((prev) =>
+        prev.filter((item) => item.id !== tx.id && item.clientTxId !== tx.clientTxId),
+      );
+      setOfflineQueue((prev) => prev.filter((item) => item.clientTxId !== tx.clientTxId));
+      setVoidRequests((prev) =>
+        prev.filter((v) => v.transactionId !== tx.id && v.invoiceNo !== tx.invoiceNo),
+      );
+
+      const msg = stockRestored
+        ? `Transaksi ${tx.invoiceNo} dihapus & stok dikembalikan.`
+        : `Transaksi ${tx.invoiceNo} dihapus dari riwayat.`;
+      notify("success", msg);
+      return { ok: true, message: msg, stockRestored };
+    },
+    [
+      transactions,
+      products,
+      currentUser?.fullName,
+      supabase,
+      supabaseUserId,
+      isOnline,
+      activeOutlet.id,
+      loadLiveOutletData,
+      notify,
+    ],
+  );
+
   // Stock Opname & Supplier Purchases
   const recordStockOpname = useCallback(
     async (productId: string, physicalQty: number, note: string) => {
@@ -2207,6 +2477,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         voidRequests,
         requestVoidOrRefund,
         localApproveVoid,
+        deleteTransaction,
         stockMovements,
         recordStockOpname,
         recordSupplierPurchase,

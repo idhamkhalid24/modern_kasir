@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { Check, Printer, RotateCcw, Search, Send, X } from "lucide-react";
+import { Check, Printer, RotateCcw, Search, Send, Trash2, X } from "lucide-react";
 import { ReceiptModal } from "../components/ReceiptModal";
 import { usePos } from "../context/PosContext";
 import type { Transaction } from "../types/pos";
-import { formatRupiah } from "../utils/pricing";
+import { formatQty, formatRupiah } from "../utils/pricing";
+import { shouldRestoreStockOnDelete } from "../utils/transactionRollback";
 
 export function TransactionsPage() {
   const {
@@ -11,6 +12,7 @@ export function TransactionsPage() {
     voidRequests,
     requestVoidOrRefund,
     localApproveVoid,
+    deleteTransaction,
     simulateMidtransSettled,
     isDemoMode,
   } = usePos();
@@ -21,6 +23,8 @@ export function TransactionsPage() {
   const [voidTarget, setVoidTarget] = useState<Transaction | null>(null);
   const [voidType, setVoidType] = useState<"void" | "refund">("void");
   const [voidReason, setVoidReason] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -57,7 +61,7 @@ export function TransactionsPage() {
         <div>
           <h1 className="text-lg font-bold text-text">Riwayat Transaksi & Void</h1>
           <p className="text-xs text-text-muted">
-            Cetak ulang struk, pantau pembayaran Midtrans, dan ajukan Void/Refund ke Telegram Owner.
+            Cetak ulang struk, ajukan Void/Refund, atau hapus transaksi dengan pengembalian stok otomatis.
           </p>
         </div>
         <div className="flex gap-2">
@@ -199,12 +203,20 @@ export function TransactionsPage() {
                       setVoidType("void");
                       setVoidReason("");
                     }}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-red-200 bg-red-50 py-2 text-xs font-semibold text-danger"
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 py-2 text-xs font-semibold text-warning"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     <span>Void</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(tx)}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-red-200 bg-red-50 py-2 text-xs font-semibold text-danger"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Hapus</span>
+                </button>
               </div>
             </div>
           ))
@@ -289,12 +301,20 @@ export function TransactionsPage() {
                               setVoidType("void");
                               setVoidReason("");
                             }}
-                            className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-danger"
+                            className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-warning"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
                             <span>Void</span>
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(tx)}
+                          className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-danger hover:bg-red-100"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Hapus</span>
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -358,6 +378,67 @@ export function TransactionsPage() {
                 type="button"
                 onClick={() => setVoidTarget(null)}
                 className="rounded-md border border-border px-4 py-2.5 text-sm"
+              >
+                Batal
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-lg bg-surface p-5 shadow-pop">
+            <div className="mb-2 flex items-center gap-2 text-base font-bold text-danger">
+              <Trash2 className="h-5 w-5" />
+              <span>Hapus Transaksi {deleteTarget.invoiceNo}?</span>
+            </div>
+            <p className="mb-3 text-xs text-text-muted">
+              {shouldRestoreStockOnDelete(deleteTarget.status)
+                ? "Transaksi akan dihapus dari riwayat, omzet shift disesuaikan, dan stok barang di bawah ini akan dikembalikan otomatis:"
+                : deleteTarget.status === "pending_payment"
+                  ? "Transaksi belum lunas ini akan dihapus dari riwayat (stok tidak berubah karena belum terpotong)."
+                  : "Transaksi yang sudah void/refund ini akan dihapus dari riwayat (stok sudah dikembalikan sebelumnya)."}
+            </p>
+            <div className="mb-4 max-h-40 space-y-1.5 overflow-y-auto rounded-md border border-border bg-bg p-3 text-xs">
+              <div className="flex justify-between font-semibold text-text">
+                <span>Total Transaksi</span>
+                <span className="font-mono text-accent">{formatRupiah(deleteTarget.totalIdr)}</span>
+              </div>
+              {deleteTarget.items.map((item, idx) => (
+                <div key={`${item.productId}-${idx}`} className="flex justify-between text-text-muted">
+                  <span className="truncate pr-2">
+                    {item.productName} ({formatQty(item.qty)} {item.unitName})
+                  </span>
+                  {shouldRestoreStockOnDelete(deleteTarget.status) && (
+                    <span className="shrink-0 font-mono font-semibold text-success">
+                      +{formatQty(item.baseQtyDeducted || item.qty * (item.conversionQty || 1))}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={async () => {
+                  setDeleting(true);
+                  await deleteTransaction(deleteTarget.id);
+                  setDeleting(false);
+                  setDeleteTarget(null);
+                }}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-danger py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>{deleting ? "Menghapus..." : "Ya, Hapus Transaksi"}</span>
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-md border border-border px-4 py-2.5 text-sm disabled:opacity-50"
               >
                 Batal
               </button>
