@@ -167,6 +167,7 @@ export interface Transaction {
   clientTxId: string;
   outletId: string;
   shiftId?: string;
+  cashierId?: string;
   cashierName: string;
   customerId?: string;
   customerName: string;

@@ -4,12 +4,15 @@ import { ReceiptModal } from "../components/ReceiptModal";
 import { usePos } from "../context/PosContext";
 import type { Transaction } from "../types/pos";
 import { formatQty, formatRupiah } from "../utils/pricing";
+import { isAdminRole } from "../utils/roles";
+import { getVisibleTransactionsForUser, isSameLocalCalendarDay } from "../utils/transactionFilters";
 import { shouldRestoreStockOnDelete } from "../utils/transactionRollback";
 
 export function TransactionsPage() {
   const {
     transactions,
     voidRequests,
+    currentUser,
     requestVoidOrRefund,
     localApproveVoid,
     deleteTransaction,
@@ -20,6 +23,7 @@ export function TransactionsPage() {
 
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [dateFilter, setDateFilter] = useState<"all" | "today">("all");
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
   const [voidTarget, setVoidTarget] = useState<Transaction | null>(null);
   const [voidType, setVoidType] = useState<"void" | "refund">("void");
@@ -27,9 +31,24 @@ export function TransactionsPage() {
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  const isAdmin = isAdminRole(currentUser?.role);
+
+  const baseTransactions = useMemo(
+    () => getVisibleTransactionsForUser(transactions, currentUser),
+    [transactions, currentUser],
+  );
+
+  const visiblePendingVoids = useMemo(() => {
+    const pending = voidRequests.filter((v) => v.status === "pending");
+    if (isAdmin) return pending;
+    const visibleTxIds = new Set(baseTransactions.map((t) => t.id));
+    return pending.filter((v) => visibleTxIds.has(v.transactionId));
+  }, [voidRequests, isAdmin, baseTransactions]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return transactions.filter((t) => {
+    return baseTransactions.filter((t) => {
+      if (isAdmin && dateFilter === "today" && !isSameLocalCalendarDay(t.createdAt)) return false;
       if (statusFilter !== "all" && t.status !== statusFilter) return false;
       if (!q) return true;
       return (
@@ -38,7 +57,7 @@ export function TransactionsPage() {
         t.cashierName.toLowerCase().includes(q)
       );
     });
-  }, [transactions, query, statusFilter]);
+  }, [baseTransactions, isAdmin, dateFilter, query, statusFilter]);
 
   const statusBadge = (status: Transaction["status"]) => {
     const map: Record<Transaction["status"], { label: string; cls: string }> = {
@@ -62,10 +81,12 @@ export function TransactionsPage() {
         <div>
           <h1 className="text-lg font-bold text-text">Riwayat Transaksi & Void</h1>
           <p className="text-xs text-text-muted">
-            Cetak ulang struk, ajukan Void/Refund, atau hapus transaksi dengan pengembalian stok otomatis.
+            {isAdmin
+              ? "Admin melihat seluruh riwayat transaksi (hari ini & sebelumnya). Cetak ulang struk, ajukan Void/Refund, atau hapus transaksi."
+              : `Menampilkan transaksi hari ini oleh ${currentUser?.fullName || "Anda"}.`}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <div className="relative flex-1 sm:w-64">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-text-muted" />
             <input
@@ -75,6 +96,16 @@ export function TransactionsPage() {
               className="w-full rounded-md border border-border bg-surface py-2 pl-9 pr-3 text-sm"
             />
           </div>
+          {isAdmin && (
+            <select
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value as "all" | "today")}
+              className="rounded-md border border-border bg-surface px-3 py-2 text-sm"
+            >
+              <option value="all">Semua Tanggal</option>
+              <option value="today">Hari Ini</option>
+            </select>
+          )}
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
@@ -90,15 +121,13 @@ export function TransactionsPage() {
       </div>
 
       {/* Pending Void Approvals Panel */}
-      {voidRequests.some((v) => v.status === "pending") && (
+      {visiblePendingVoids.length > 0 && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-4">
           <h2 className="mb-2 text-sm font-bold text-warning">
             Menunggu Persetujuan Void / Refund Owner (via Telegram Bot)
           </h2>
           <div className="space-y-2">
-            {voidRequests
-              .filter((v) => v.status === "pending")
-              .map((v) => (
+            {visiblePendingVoids.map((v) => (
                 <div
                   key={v.id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-surface p-3 text-sm"

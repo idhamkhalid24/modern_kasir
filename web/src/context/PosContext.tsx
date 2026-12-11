@@ -556,7 +556,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           .select("*, transaction_items(*), payments(*)")
           .eq("outlet_id", outletId)
           .order("created_at", { ascending: false })
-          .limit(80),
+          .limit(200),
         supabase
           .from("shifts")
           .select("*")
@@ -677,6 +677,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             clientTxId: t.client_tx_id,
             outletId: t.outlet_id,
             shiftId: t.shift_id || undefined,
+            cashierId: t.cashier_id || undefined,
             cashierName: t.cashier_name,
             customerId: t.customer_id || undefined,
             customerName: t.customer_name,
@@ -1678,10 +1679,17 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const pushTransactionToSupabase = useCallback(
     async (tx: Transaction): Promise<{ ok: boolean; lowStocks: Array<{ name: string; stock_qty: number; min_stock: number }> }> => {
       if (!supabase || !supabaseUserId) return { ok: false, lowStocks: [] };
+      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const safeCashierId =
+        tx.cashierId &&
+        uuidRegex.test(tx.cashierId) &&
+        employees.some((e) => e.id === tx.cashierId)
+          ? tx.cashierId
+          : null;
       const { data, error } = await supabase.rpc("process_pos_checkout", {
         p_outlet_id: tx.outletId,
         p_shift_id: tx.shiftId || null,
-        p_cashier_id: null,
+        p_cashier_id: safeCashierId,
         p_cashier_name: tx.cashierName,
         p_customer_id: tx.customerId || null,
         p_customer_name: tx.customerName,
@@ -1728,7 +1736,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         }>,
       };
     },
-    [supabase, supabaseUserId],
+    [supabase, supabaseUserId, employees],
   );
 
   const syncOfflineQueue = useCallback(async () => {
@@ -1830,6 +1838,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         clientTxId,
         outletId: activeOutlet.id,
         shiftId: activeShift?.id,
+        cashierId: currentUser?.id,
         cashierName: currentUser?.fullName || "Kasir",
         customerId: customer?.id,
         customerName: customer?.name || "Umum",
@@ -1996,6 +2005,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       activeOutlet.pricingMode,
       activeOutlet.taxRateBps,
       activeShift?.id,
+      currentUser?.id,
       currentUser?.fullName,
       manualDiscountIdr,
       selectedPromo,
