@@ -10,7 +10,8 @@ export type LiveSyncSection =
   | "profiles"
   | "attendances"
   | "unlockRequests"
-  | "closings";
+  | "closings"
+  | "manualBonuses";
 
 export const ALL_LIVE_SYNC_SECTIONS: readonly LiveSyncSection[] = [
   "outlets",
@@ -22,6 +23,7 @@ export const ALL_LIVE_SYNC_SECTIONS: readonly LiveSyncSection[] = [
   "attendances",
   "unlockRequests",
   "closings",
+  "manualBonuses",
 ];
 
 export function resolveSyncSections(sections?: LiveSyncSection[]): Set<LiveSyncSection> {

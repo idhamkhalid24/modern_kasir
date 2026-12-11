@@ -36,7 +36,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "reports", label: "Laporan", icon: BarChart3 },
   { id: "employees", label: "Karyawan", icon: Users },
   { id: "crm", label: "Pelanggan & Promo", icon: Tag },
-  { id: "settings", label: "Pengaturan", icon: Settings, mobilePrimary: true },
+  { id: "settings", label: "Pengaturan", icon: Settings },
 ];
 
 export function LayoutShell({

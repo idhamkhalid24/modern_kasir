@@ -42,6 +42,8 @@ import type {
   DailyClosing,
   Employee,
   HoldOrder,
+  ManualBonusKind,
+  ManualBonusRecord,
   Outlet,
   PaymentEntry,
   PaymentMethod,
@@ -53,6 +55,12 @@ import type {
   Transaction,
   VoidRequest,
 } from "../types/pos";
+import {
+  DEFAULT_TRANSACTION_BONUS_PERCENT,
+  getLocalMonthKey,
+  getLocalMonthRangeIso,
+  resolveEmployeeBonusPercent,
+} from "../utils/bonusPolicy";
 import {
   DEFAULT_ATTENDANCE_RADIUS_METERS,
   DEFAULT_OFFICE_LOC,
@@ -243,6 +251,26 @@ interface PosContextValue {
   }) => Promise<{ ok: boolean; message: string }>;
   cancelClosingToday: (input: { closingId: string; targetEmployee?: Employee | null }) => Promise<void>;
 
+  manualBonuses: ManualBonusRecord[];
+  monthlyBonusData: {
+    monthKey: string;
+    transactions: Transaction[];
+    attendances: AttendanceRecord[];
+    loading: boolean;
+  };
+  loadMonthlyEmployeeData: (monthKey: string) => Promise<void>;
+  saveManualBonus: (input: {
+    id?: string;
+    employeeId?: string;
+    employeeName: string;
+    employeeEmail?: string;
+    kind: ManualBonusKind;
+    amountIdr: number;
+    note: string;
+    dateKey?: string;
+  }) => Promise<{ ok: boolean; message: string }>;
+  deleteManualBonus: (bonusId: string) => Promise<void>;
+
   keepScreenOn: boolean;
   toggleKeepScreenOn: (enabled: boolean) => void;
   sendTestNotification: () => Promise<{ ok: boolean; message: string }>;
@@ -266,6 +294,7 @@ function mapOutletRow(
   o: Record<string, unknown>,
   fallbackPricingMode: PricingMode = "negotiable",
   fallbackActionPin: string = DEFAULT_ACTION_PIN,
+  fallbackBonusPercent: number = DEFAULT_TRANSACTION_BONUS_PERCENT,
 ): Outlet {
   const rawMode = o.pricing_mode;
   const pricingMode: PricingMode =
@@ -274,6 +303,7 @@ function mapOutletRow(
   const latNum = Number(o.office_lat);
   const lngNum = Number(o.office_lng);
   const radiusNum = Number(o.attendance_radius_m);
+  const bonusPctNum = Number(o.transaction_bonus_percent);
   return {
     id: String(o.id),
     name: String(o.name || "Toko Utama"),
@@ -293,6 +323,13 @@ function mapOutletRow(
       Number.isFinite(radiusNum) && radiusNum > 0
         ? radiusNum
         : DEFAULT_ATTENDANCE_RADIUS_METERS,
+    transactionBonusPercent:
+      Number.isFinite(bonusPctNum) &&
+      o.transaction_bonus_percent !== null &&
+      o.transaction_bonus_percent !== undefined &&
+      bonusPctNum >= 0
+        ? bonusPctNum
+        : fallbackBonusPercent,
   };
 }
 
@@ -318,6 +355,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const [activeOutletId, setActiveOutletId] = useState<string>(DEMO_OUTLETS[0].id);
   const outletPricingModesRef = useRef<Record<string, PricingMode>>({});
   const outletActionPinsRef = useRef<Record<string, string>>({});
+  const outletBonusPercentsRef = useRef<Record<string, number>>({});
   const activeOutlet = useMemo(
     () => outlets.find((o) => o.id === activeOutletId) || outlets[0],
     [outlets, activeOutletId],
@@ -346,6 +384,18 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     AttendanceUnlockRequest[]
   >([]);
   const [dailyClosings, setDailyClosings] = useState<DailyClosing[]>([]);
+  const [manualBonuses, setManualBonuses] = useState<ManualBonusRecord[]>([]);
+  const [monthlyBonusData, setMonthlyBonusData] = useState<{
+    monthKey: string;
+    transactions: Transaction[];
+    attendances: AttendanceRecord[];
+    loading: boolean;
+  }>({
+    monthKey: getLocalMonthKey(),
+    transactions: [],
+    attendances: [],
+    loading: false,
+  });
   const [voidRequests, setVoidRequests] = useState<VoidRequest[]>(DEMO_VOID_REQUESTS);
   const [keepScreenOnState, setKeepScreenOnState] = useState<boolean>(true);
   const lastOperatorIdRef = useRef<string | null>(null);
@@ -412,9 +462,11 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         savedAttendances,
         savedUnlockRequests,
         savedClosings,
+        savedManualBonuses,
         savedEmployees,
         savedOutletModes,
         savedOutletPins,
+        savedOutletBonusPercents,
       ] = await Promise.all([
         idbGet<Partial<RuntimeIntegrations>>("integrations", {}),
         idbGet<Employee | null>("currentUser", null),
@@ -430,9 +482,11 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         idbGet<AttendanceRecord[]>("attendances", DEMO_ATTENDANCES),
         idbGet<AttendanceUnlockRequest[]>("attendanceUnlockRequests", []),
         idbGet<DailyClosing[]>("dailyClosings", []),
+        idbGet<ManualBonusRecord[]>("manualBonuses", []),
         idbGet<Employee[]>("employees", DEMO_EMPLOYEES),
         idbGet<Record<string, PricingMode>>("outletPricingModes", {}),
         idbGet<Record<string, string>>("outletActionPins", {}),
+        idbGet<Record<string, number>>("outletTransactionBonusPercents", {}),
       ]);
       // Hapus sisa data Shift & Kas lama di IndexedDB/localStorage perangkat
       void Promise.all([
@@ -443,11 +497,14 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       if (!alive) return;
       outletPricingModesRef.current = savedOutletModes;
       outletActionPinsRef.current = savedOutletPins;
+      outletBonusPercentsRef.current = savedOutletBonusPercents;
       setOutlets((prev) =>
         prev.map((o) => ({
           ...o,
           pricingMode: savedOutletModes[o.id] || o.pricingMode,
           actionPin: savedOutletPins[o.id] || o.actionPin,
+          transactionBonusPercent:
+            savedOutletBonusPercents[o.id] ?? o.transactionBonusPercent,
         })),
       );
       setRuntimeOverrides(savedOverrides);
@@ -465,6 +522,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       setAttendances(savedAttendances);
       setAttendanceUnlockRequests(savedUnlockRequests);
       setDailyClosings(savedClosings);
+      setManualBonuses(savedManualBonuses);
       setEmployees(savedEmployees);
       hydratedRef.current = true;
       setIsHydrated(true);
@@ -523,6 +581,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     if (!hydratedRef.current) return;
     idbSet("dailyClosings", dailyClosings);
   }, [dailyClosings]);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    idbSet("manualBonuses", manualBonuses);
+  }, [manualBonuses]);
   useEffect(() => {
     if (!hydratedRef.current) return;
     idbSet("employees", employees);
@@ -601,7 +663,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         return query;
       };
 
-      const attSinceIso = new Date(Date.now() - 7 * 86400000).toISOString();
+      const monthStart = new Date();
+      monthStart.setDate(1);
+      monthStart.setHours(0, 0, 0, 0);
+      const attSinceIso = new Date(
+        Math.min(monthStart.getTime(), Date.now() - 7 * 86400000),
+      ).toISOString();
 
       const [
         outletRes,
@@ -616,6 +683,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         attRes,
         unlockRes,
         closingRes,
+        manualBonusRes,
       ] = await Promise.all([
         wanted.has("outlets")
           ? supabase.from("outlets").select("*").eq("id", outletId).maybeSingle()
@@ -651,7 +719,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
               .eq("outlet_id", outletId)
               .gte("created_at", attSinceIso)
               .order("created_at", { ascending: false })
-              .limit(150)
+              .limit(300)
           : Promise.resolve({ data: null }),
         wanted.has("unlockRequests")
           ? supabase
@@ -669,6 +737,14 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
               .order("date_key", { ascending: false })
               .limit(60)
           : Promise.resolve({ data: null, error: null }),
+        wanted.has("manualBonuses")
+          ? supabase
+              .from("manual_bonuses")
+              .select("*")
+              .eq("outlet_id", outletId)
+              .order("created_at", { ascending: false })
+              .limit(300)
+          : Promise.resolve({ data: null, error: null }),
       ]);
 
       if (outletRes.data) {
@@ -678,6 +754,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           o,
           outletPricingModesRef.current[oid] || "negotiable",
           outletActionPinsRef.current[oid] || DEFAULT_ACTION_PIN,
+          outletBonusPercentsRef.current[oid] ?? DEFAULT_TRANSACTION_BONUS_PERCENT,
         );
         setOutlets((prev) => prev.map((item) => (item.id === mapped.id ? mapped : item)));
       }
@@ -808,6 +885,11 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
               status: p.status as PaymentEntry["status"],
             })),
             notes: t.notes || "",
+            bonusRate:
+              t.bonus_rate !== undefined && t.bonus_rate !== null
+                ? Number(t.bonus_rate)
+                : undefined,
+            bonusExempt: Boolean(t.bonus_exempt),
             createdAt: t.created_at,
             synced: true,
           })),
@@ -890,6 +972,30 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           }),
         );
       }
+      if (manualBonusRes.data) {
+        setManualBonuses(
+          manualBonusRes.data.map((m) => {
+            const row = m as Record<string, unknown>;
+            const rawKind = String(row.kind || "add");
+            const kind: ManualBonusKind =
+              rawKind === "subtract" || rawKind === "withdraw" ? rawKind : "add";
+            return {
+              id: String(row.id),
+              outletId: String(row.outlet_id),
+              employeeId: row.employee_id ? String(row.employee_id) : undefined,
+              employeeName: String(row.employee_name || ""),
+              employeeEmail: row.employee_email ? String(row.employee_email) : "",
+              kind,
+              amountIdr: Math.abs(Number(row.amount_idr || 0)),
+              note: String(row.note || ""),
+              dateKey: String(row.date_key || ""),
+              monthKey: String(row.month_key || ""),
+              createdBy: String(row.created_by || "Admin"),
+              createdAt: String(row.created_at || new Date().toISOString()),
+            };
+          }),
+        );
+      }
     },
     [supabase],
   );
@@ -960,6 +1066,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             o as Record<string, unknown>,
             outletPricingModesRef.current[oid] || "negotiable",
             outletActionPinsRef.current[oid] || DEFAULT_ACTION_PIN,
+            outletBonusPercentsRef.current[oid] ?? DEFAULT_TRANSACTION_BONUS_PERCENT,
           );
         });
         const primaryOutlet = mappedOutlets[0];
@@ -1121,6 +1228,9 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       )
       .on("postgres_changes", { event: "*", schema: "public", table: "daily_closings", filter }, () =>
         scheduleSync("closings"),
+      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "manual_bonuses", filter }, () =>
+        scheduleSync("manualBonuses"),
       )
       .on(
         "postgres_changes",
@@ -1336,6 +1446,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         patch.attendanceRadiusM !== undefined && Number.isFinite(patch.attendanceRadiusM)
           ? Math.max(20, Math.round(patch.attendanceRadiusM))
           : activeOutlet.attendanceRadiusM;
+      const nextBonusPercent =
+        patch.transactionBonusPercent !== undefined && Number.isFinite(patch.transactionBonusPercent)
+          ? Math.max(0, Math.min(100, Number(patch.transactionBonusPercent.toFixed(3))))
+          : activeOutlet.transactionBonusPercent;
 
       if (patch.pricingMode) {
         const nextModes = { ...outletPricingModesRef.current, [activeOutlet.id]: patch.pricingMode };
@@ -1346,6 +1460,14 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         const nextPins = { ...outletActionPinsRef.current, [activeOutlet.id]: nextActionPin };
         outletActionPinsRef.current = nextPins;
         void idbSet("outletActionPins", nextPins);
+      }
+      if (patch.transactionBonusPercent !== undefined) {
+        const nextBonusPercents = {
+          ...outletBonusPercentsRef.current,
+          [activeOutlet.id]: nextBonusPercent,
+        };
+        outletBonusPercentsRef.current = nextBonusPercents;
+        void idbSet("outletTransactionBonusPercents", nextBonusPercents);
       }
 
       setOutlets((prev) =>
@@ -1359,6 +1481,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
                 officeLat: nextOfficeLat,
                 officeLng: nextOfficeLng,
                 attendanceRadiusM: nextRadiusM,
+                transactionBonusPercent: nextBonusPercent,
               }
             : o,
         ),
@@ -1384,6 +1507,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           ["office_lat", nextOfficeLat],
           ["office_lng", nextOfficeLng],
           ["attendance_radius_m", nextRadiusM],
+          ["transaction_bonus_percent", nextBonusPercent],
         ];
         const { error } = await supabase
           .from("outlets")
@@ -1768,6 +1892,18 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       });
 
       if (error) return { ok: false, lowStocks: [] };
+      if (data?.transaction_id && tx.bonusRate !== undefined) {
+        void Promise.resolve(
+          supabase
+            .from("transactions")
+            .update({
+              bonus_rate: tx.bonusRate,
+              bonus_exempt: Boolean(tx.bonusExempt),
+            })
+            .eq("id", String(data.transaction_id))
+            .eq("outlet_id", tx.outletId),
+        ).catch(() => {});
+      }
       return {
         ok: true,
         lowStocks: (data?.low_stock_products || []) as Array<{
@@ -1906,6 +2042,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         items: txItems,
         payments: input.payments,
         notes: input.notes || "",
+        bonusRate:
+          resolveEmployeeBonusPercent(currentUser, activeOutlet.transactionBonusPercent) / 100,
         createdAt: new Date().toISOString(),
         synced: false,
       };
@@ -2039,8 +2177,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       activeOutlet.id,
       activeOutlet.pricingMode,
       activeOutlet.taxRateBps,
-      currentUser?.id,
-      currentUser?.fullName,
+      activeOutlet.transactionBonusPercent,
+      currentUser,
       manualDiscountIdr,
       selectedPromo,
       cartTotals,
@@ -2357,6 +2495,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         setTransactions((prev) =>
           prev.filter((item) => item.id !== tx.id && item.clientTxId !== tx.clientTxId),
         );
+        setMonthlyBonusData((prev) => ({
+          ...prev,
+          transactions: prev.transactions.filter(
+            (item) => item.id !== tx.id && item.clientTxId !== tx.clientTxId,
+          ),
+        }));
         setOfflineQueue((prev) => prev.filter((item) => item.clientTxId !== tx.clientTxId));
         setVoidRequests((prev) =>
           prev.filter((v) => v.transactionId !== tx.id && v.invoiceNo !== tx.invoiceNo),
@@ -2385,6 +2529,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       setTransactions((prev) =>
         prev.filter((item) => item.id !== tx.id && item.clientTxId !== tx.clientTxId),
       );
+      setMonthlyBonusData((prev) => ({
+        ...prev,
+        transactions: prev.transactions.filter(
+          (item) => item.id !== tx.id && item.clientTxId !== tx.clientTxId,
+        ),
+      }));
       setOfflineQueue((prev) => prev.filter((item) => item.clientTxId !== tx.clientTxId));
       setVoidRequests((prev) =>
         prev.filter((v) => v.transactionId !== tx.id && v.invoiceNo !== tx.invoiceNo),
@@ -3015,6 +3165,237 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     [dailyClosings, supabase, supabaseUserId, activeOutlet.id, notify],
   );
 
+  const loadMonthlyEmployeeData = useCallback(
+    async (targetMonthKey: string) => {
+      const mk = targetMonthKey || getLocalMonthKey();
+      setMonthlyBonusData((prev) => ({ ...prev, monthKey: mk, loading: true }));
+      if (!supabase || !supabaseUserId || !isOnline) {
+        setMonthlyBonusData((prev) => ({ ...prev, monthKey: mk, loading: false }));
+        return;
+      }
+
+      const { startIso, endIso } = getLocalMonthRangeIso(mk);
+      const baseCols =
+        "id, client_tx_id, outlet_id, cashier_id, cashier_name, customer_id, customer_name, invoice_no, status, subtotal_idr, discount_idr, tax_idr, total_idr, payment_method, notes, created_at";
+
+      let txQuery = await supabase
+        .from("transactions")
+        .select(`${baseCols}, bonus_rate, bonus_exempt`)
+        .eq("outlet_id", activeOutlet.id)
+        .gte("created_at", startIso)
+        .lt("created_at", endIso)
+        .order("created_at", { ascending: false })
+        .limit(1000);
+
+      if (txQuery.error && (txQuery.error.message || "").includes("bonus_")) {
+        txQuery = (await supabase
+          .from("transactions")
+          .select(baseCols)
+          .eq("outlet_id", activeOutlet.id)
+          .gte("created_at", startIso)
+          .lt("created_at", endIso)
+          .order("created_at", { ascending: false })
+          .limit(1000)) as typeof txQuery;
+      }
+
+      const [attQuery, manualQuery] = await Promise.all([
+        supabase
+          .from("attendances")
+          .select("id, employee_id, employee_name, clock_type, location_label, note, created_at")
+          .eq("outlet_id", activeOutlet.id)
+          .gte("created_at", startIso)
+          .lt("created_at", endIso)
+          .order("created_at", { ascending: false })
+          .limit(500),
+        supabase
+          .from("manual_bonuses")
+          .select("*")
+          .eq("outlet_id", activeOutlet.id)
+          .eq("month_key", mk)
+          .order("created_at", { ascending: false })
+          .limit(300),
+      ]);
+
+      const mappedTxs: Transaction[] = (txQuery.data || []).map((t) => {
+        const row = t as Record<string, unknown>;
+        return {
+          id: String(row.id),
+          clientTxId: String(row.client_tx_id || row.id),
+          outletId: String(row.outlet_id || activeOutlet.id),
+          cashierId: row.cashier_id ? String(row.cashier_id) : undefined,
+          cashierName: String(row.cashier_name || "Kasir"),
+          customerId: row.customer_id ? String(row.customer_id) : undefined,
+          customerName: String(row.customer_name || "Umum"),
+          invoiceNo: String(row.invoice_no || ""),
+          status: (row.status as Transaction["status"]) || "paid",
+          subtotalIdr: Number(row.subtotal_idr || 0),
+          discountIdr: Number(row.discount_idr || 0),
+          taxIdr: Number(row.tax_idr || 0),
+          totalIdr: Number(row.total_idr || 0),
+          paymentMethod: (row.payment_method as PaymentMethod) || "cash",
+          items: [],
+          payments: [],
+          notes: String(row.notes || ""),
+          bonusRate:
+            row.bonus_rate !== undefined && row.bonus_rate !== null
+              ? Number(row.bonus_rate)
+              : undefined,
+          bonusExempt: Boolean(row.bonus_exempt),
+          createdAt: String(row.created_at || new Date().toISOString()),
+          synced: true,
+        };
+      });
+
+      const mappedAtts: AttendanceRecord[] = (attQuery.data || []).map((a) => {
+        const row = a as Record<string, unknown>;
+        return {
+          id: String(row.id),
+          employeeId: row.employee_id ? String(row.employee_id) : undefined,
+          employeeName: String(row.employee_name || ""),
+          clockType: row.clock_type === "out" ? "out" : "in",
+          locationLabel: String(row.location_label || ""),
+          note: String(row.note || ""),
+          createdAt: String(row.created_at || new Date().toISOString()),
+        };
+      });
+
+      if (manualQuery.data) {
+        const mappedManual: ManualBonusRecord[] = manualQuery.data.map((m) => {
+          const row = m as Record<string, unknown>;
+          const rawKind = String(row.kind || "add");
+          const kind: ManualBonusKind =
+            rawKind === "subtract" || rawKind === "withdraw" ? rawKind : "add";
+          return {
+            id: String(row.id),
+            outletId: String(row.outlet_id),
+            employeeId: row.employee_id ? String(row.employee_id) : undefined,
+            employeeName: String(row.employee_name || ""),
+            employeeEmail: row.employee_email ? String(row.employee_email) : "",
+            kind,
+            amountIdr: Math.abs(Number(row.amount_idr || 0)),
+            note: String(row.note || ""),
+            dateKey: String(row.date_key || ""),
+            monthKey: String(row.month_key || mk),
+            createdBy: String(row.created_by || "Admin"),
+            createdAt: String(row.created_at || new Date().toISOString()),
+          };
+        });
+        setManualBonuses((prev) => {
+          const others = prev.filter((p) => p.monthKey !== mk);
+          return [...mappedManual, ...others];
+        });
+      }
+
+      setMonthlyBonusData({
+        monthKey: mk,
+        transactions: mappedTxs,
+        attendances: mappedAtts,
+        loading: false,
+      });
+    },
+    [supabase, supabaseUserId, isOnline, activeOutlet.id],
+  );
+
+  const saveManualBonus = useCallback(
+    async (input: {
+      id?: string;
+      employeeId?: string;
+      employeeName: string;
+      employeeEmail?: string;
+      kind: ManualBonusKind;
+      amountIdr: number;
+      note: string;
+      dateKey?: string;
+    }) => {
+      const amountIdr = Math.abs(Math.round(Number(input.amountIdr || 0)));
+      if (amountIdr <= 0) {
+        return { ok: false, message: "Nominal bonus wajib lebih dari Rp 0." };
+      }
+      const existing = input.id ? manualBonuses.find((m) => m.id === input.id) : undefined;
+      const dateKey = (input.dateKey || existing?.dateKey || getLocalDateKey()).slice(0, 10);
+      const monthKey = dateKey.slice(0, 7) || getLocalMonthKey();
+      const id = input.id || generateUuid();
+      const defaultNote =
+        input.kind === "subtract"
+          ? "Koreksi pengurangan bonus"
+          : input.kind === "withdraw"
+            ? "Ambil bonus sebagian"
+            : "Bonus manual";
+
+      const record: ManualBonusRecord = {
+        id,
+        outletId: activeOutlet.id,
+        employeeId: input.employeeId || existing?.employeeId,
+        employeeName: input.employeeName,
+        employeeEmail: input.employeeEmail || existing?.employeeEmail || "",
+        kind: input.kind,
+        amountIdr,
+        note: input.note.trim() || defaultNote,
+        dateKey,
+        monthKey,
+        createdBy: currentUser?.fullName || existing?.createdBy || "Admin",
+        createdAt: existing?.createdAt || new Date().toISOString(),
+      };
+
+      setManualBonuses((prev) =>
+        existing ? prev.map((m) => (m.id === id ? record : m)) : [record, ...prev],
+      );
+
+      if (supabase && supabaseUserId) {
+        const validEmpUuid = resolveValidProfileUuid(record.employeeId, employees);
+        const { error } = await supabase.from("manual_bonuses").upsert({
+          id: record.id,
+          outlet_id: record.outletId,
+          employee_id: validEmpUuid,
+          employee_name: record.employeeName,
+          employee_email: record.employeeEmail || "",
+          kind: record.kind,
+          amount_idr: record.amountIdr,
+          note: record.note,
+          date_key: record.dateKey,
+          month_key: record.monthKey,
+          created_by: record.createdBy,
+          updated_at: new Date().toISOString(),
+        });
+        if (error) {
+          notify("warning", `Tersimpan lokal. Jalankan SQL bonus di Supabase: ${error.message}`);
+          return { ok: true, message: "Disimpan lokal" };
+        }
+      }
+
+      const label =
+        record.kind === "subtract"
+          ? "Bonus dikurangi"
+          : record.kind === "withdraw"
+            ? "Ambil bonus dicatat"
+            : existing
+              ? "Riwayat bonus diperbarui"
+              : "Bonus manual ditambahkan";
+      notify("success", `${label} untuk ${record.employeeName}`);
+      return { ok: true, message: label };
+    },
+    [manualBonuses, activeOutlet.id, currentUser?.fullName, employees, supabase, supabaseUserId, notify],
+  );
+
+  const deleteManualBonus = useCallback(
+    async (bonusId: string) => {
+      setManualBonuses((prev) => prev.filter((m) => m.id !== bonusId));
+      if (supabase && supabaseUserId) {
+        const { error } = await supabase
+          .from("manual_bonuses")
+          .delete()
+          .eq("id", bonusId)
+          .eq("outlet_id", activeOutlet.id);
+        if (error) {
+          notify("warning", `Terhapus lokal (${error.message})`);
+          return;
+        }
+      }
+      notify("info", "Riwayat bonus dihapus");
+    },
+    [supabase, supabaseUserId, activeOutlet.id, notify],
+  );
+
   const sendTestNotification = useCallback(async () => {
     if (!supabase || !supabaseUserId) {
       notify("warning", "Mode Demo aktif: isi & login Supabase dahulu untuk mengetes Edge Function");
@@ -3112,6 +3493,11 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         deleteAttendanceUnlock,
         closeTransactionsToday,
         cancelClosingToday,
+        manualBonuses,
+        monthlyBonusData,
+        loadMonthlyEmployeeData,
+        saveManualBonus,
+        deleteManualBonus,
         keepScreenOn: keepScreenOnState,
         toggleKeepScreenOn: setKeepScreenOnState,
         sendTestNotification,

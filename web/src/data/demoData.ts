@@ -28,6 +28,7 @@ export const DEMO_OUTLETS: Outlet[] = [
     officeLat: -6.786168,
     officeLng: 106.780918,
     attendanceRadiusM: 200,
+    transactionBonusPercent: 1.5,
   },
   {
     id: "outlet-demo-2",
@@ -45,6 +46,7 @@ export const DEMO_OUTLETS: Outlet[] = [
     officeLat: -6.786168,
     officeLng: 106.780918,
     attendanceRadiusM: 200,
+    transactionBonusPercent: 1.5,
   },
 ];
 

@@ -49,6 +49,7 @@ export interface Outlet {
   officeLat: number;
   officeLng: number;
   attendanceRadiusM: number;
+  transactionBonusPercent: number;
 }
 
 export interface Employee {
@@ -182,8 +183,27 @@ export interface Transaction {
   items: TransactionItem[];
   payments: PaymentEntry[];
   notes: string;
+  bonusRate?: number;
+  bonusExempt?: boolean;
   createdAt: string;
   synced: boolean;
+}
+
+export type ManualBonusKind = "add" | "subtract" | "withdraw";
+
+export interface ManualBonusRecord {
+  id: string;
+  outletId: string;
+  employeeId?: string;
+  employeeName: string;
+  employeeEmail?: string;
+  kind: ManualBonusKind;
+  amountIdr: number;
+  note: string;
+  dateKey: string;
+  monthKey: string;
+  createdBy: string;
+  createdAt: string;
 }
 
 export interface Customer {

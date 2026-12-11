@@ -658,7 +658,7 @@ export function SettingsPage() {
             </div>
           </div>
 
-          {deviceInfo.fcmToken && (
+          {canManageAdminSettings && deviceInfo.fcmToken && (
             <div className="rounded-md border border-border bg-bg p-2.5 text-[11px]">
               <div className="mb-1 flex items-center gap-1 font-semibold text-text">
                 <Smartphone className="h-3.5 w-3.5 text-accent" />
