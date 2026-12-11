@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   BarChart3,
   Boxes,
-  CreditCard,
   History,
   KeyRound,
   LogOut,
@@ -354,14 +353,6 @@ export function LayoutShell({
             </button>
           );
         })}
-        <button
-          type="button"
-          onClick={() => setMobileMenuOpen(true)}
-          className="flex flex-1 flex-col items-center gap-0.5 py-1 text-[11px] font-medium text-text-muted"
-        >
-          <CreditCard className="h-5 w-5" />
-          <span>Menu</span>
-        </button>
       </nav>
 
       {/* Mobile Full Menu Drawer */}
