@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Cloud, Lock, ShieldCheck, Store, UserCheck, Users } from "lucide-react";
+import { Cloud, Lock, LogOut, ShieldCheck, Store, UserCheck, Users } from "lucide-react";
 import { usePos } from "../context/PosContext";
 
 export function LoginPage() {
@@ -10,6 +10,7 @@ export function LoginPage() {
     loginDemoUser,
     loginWithSupabaseEmail,
     registerOwnerSupabase,
+    logout,
     supabaseConnected,
     cloudSessionActive,
     activeOutlet,
@@ -259,6 +260,22 @@ export function LoginPage() {
                 </button>
               ))}
             </div>
+
+            {cloudSessionActive && (
+              <div className="border-t border-border pt-3 text-center">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await logout();
+                    setTab("cloud");
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-danger hover:underline"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Keluar Akun Cloud (Kembali ke Login Email)</span>
+                </button>
+              </div>
+            )}
 
             {!cloudSessionActive && (
               <div className="border-t border-border pt-3">

@@ -21,7 +21,7 @@ import type { AppScreen } from "./types/pos";
 import { canAccessScreen, getDefaultScreenForRole } from "./utils/roles";
 
 function AppContent() {
-  const { currentUser } = usePos();
+  const { currentUser, isBootstrapping } = usePos();
   const [screenHistory, setScreenHistory] = useState<AppScreen[]>(["pos"]);
   const screenHistoryRef = useRef<AppScreen[]>(["pos"]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -159,6 +159,17 @@ function AppContent() {
     enabled: canGoBack || mobileMenuOpen,
     onSwipeBack: handleGoBack,
   });
+
+  if (!currentUser && isBootstrapping) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-bg p-4">
+        <div className="rounded-lg border border-border bg-surface px-6 py-5 text-center shadow-card">
+          <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-accent border-t-transparent" />
+          <div className="text-sm font-semibold text-text">Memuat sesi aplikasi...</div>
+        </div>
+      </div>
+    );
+  }
 
   if (!currentUser) {
     return (

@@ -75,6 +75,7 @@ interface PosContextValue {
   applyWebOtaUpdate: () => Promise<void>;
 
   isOnline: boolean;
+  isBootstrapping: boolean;
   isDemoMode: boolean;
   cloudSessionActive: boolean;
   supabaseConnected: boolean;
@@ -259,6 +260,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const [keepScreenOnState, setKeepScreenOnState] = useState<boolean>(true);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const hydratedRef = useRef(false);
+  const [isHydrated, setIsHydrated] = useState(false);
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
 
   const notify = useCallback((tone: ToastNotice["tone"], message: string) => {
     const id = generateUuid();
@@ -341,6 +344,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       setAttendances(savedAttendances);
       setEmployees(savedEmployees);
       hydratedRef.current = true;
+      setIsHydrated(true);
     })();
     return () => {
       alive = false;
@@ -839,25 +843,48 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     [supabase, activeOutlet.id, deviceInfo.fcmToken, deviceInfo.model, loadLiveOutletData],
   );
 
+  const syncUserOutletsRef = useRef(syncUserOutletsAndFcm);
+  syncUserOutletsRef.current = syncUserOutletsAndFcm;
+
   // Sync Supabase Auth session & Realtime listeners
   useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getSession().then(async ({ data }) => {
-      if (data.session?.user) {
-        setSupabaseUserId(data.session.user.id);
-        const res = await syncUserOutletsAndFcm(data.session.user);
-        if (res.error) {
-          notify("danger", res.error);
-          return;
+    if (!supabase) {
+      setIsRestoringSession(false);
+      return;
+    }
+    let alive = true;
+    setIsRestoringSession(true);
+    (async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (!alive) return;
+        if (data.session?.user) {
+          if (typeof navigator !== "undefined" && !navigator.onLine) {
+            return;
+          }
+          const res = await syncUserOutletsRef.current(data.session.user);
+          if (!alive) return;
+          if (res.error) {
+            notify("danger", res.error);
+            return;
+          }
+          if (res.profile) {
+            setSupabaseUserId(data.session.user.id);
+            setCurrentUser(res.profile);
+          }
+        } else {
+          setSupabaseUserId(null);
         }
-        if (res.profile) {
-          setCurrentUser(res.profile);
-        }
-      } else {
-        setSupabaseUserId(null);
+      } catch {
+        // Abaikan error jaringan saat bootstrap agar user tetap bisa masuk ke layar login/lokal
+      } finally {
+        if (alive) setIsRestoringSession(false);
       }
-    });
-  }, [supabase, syncUserOutletsAndFcm, notify]);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [supabase, notify]);
 
   // Realtime listener untuk sinkronisasi 1 database bersama di banyak HP secara real-time
   useEffect(() => {
@@ -983,16 +1010,16 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       if (error || !data.user) {
         return { ok: false, error: error?.message || "Login gagal" };
       }
-      setSupabaseUserId(data.user.id);
       const res = await syncUserOutletsAndFcm(data.user);
       if (res.error || !res.profile) {
+        await supabase.auth.signOut({ scope: "local" });
         return { ok: false, error: res.error || "Gagal memuat profil toko dari Supabase" };
       }
       if (!res.profile.isActive) {
-        await supabase.auth.signOut();
-        setSupabaseUserId(null);
+        await supabase.auth.signOut({ scope: "local" });
         return { ok: false, error: "Akun karyawan ini sedang dinonaktifkan oleh Owner." };
       }
+      setSupabaseUserId(data.user.id);
       setCurrentUser(res.profile);
       notify("success", `Login berhasil sebagai ${res.profile.fullName} (${res.profile.role})`);
       return { ok: true };
@@ -1015,11 +1042,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           error: "Pendaftaran berhasil! Cek email verifikasi Anda lalu login.",
         };
       }
-      setSupabaseUserId(data.user.id);
       const res = await syncUserOutletsAndFcm(data.user, outletName, fullName);
       if (res.error || !res.profile) {
+        await supabase.auth.signOut({ scope: "local" });
         return { ok: false, error: res.error || "Gagal membuat outlet toko di Supabase" };
       }
+      setSupabaseUserId(data.user.id);
       setCurrentUser(res.profile);
       notify("success", "Akun & Toko Supabase berhasil dibuat!");
       return { ok: true };
@@ -1032,12 +1060,15 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    if (supabase && supabaseUserId) {
-      await supabase.auth.signOut();
+    try {
+      if (supabase) {
+        await supabase.auth.signOut({ scope: "local" });
+      }
+    } finally {
       setSupabaseUserId(null);
+      setCurrentUser(null);
     }
-    setCurrentUser(null);
-  }, [supabase, supabaseUserId]);
+  }, [supabase]);
 
   const updateOutlet = useCallback(
     async (patch: Partial<Outlet>) => {
@@ -2122,6 +2153,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         refreshGitHubConfig,
         applyWebOtaUpdate,
         isOnline,
+        isBootstrapping: !isHydrated || (!currentUser && isRestoringSession),
         isDemoMode,
         cloudSessionActive: Boolean(supabase && supabaseUserId),
         supabaseConnected: isSupabaseConfigured(integrations),
