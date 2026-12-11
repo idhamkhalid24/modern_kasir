@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Customer, Product, Shift, Transaction } from "../types/pos";
+import type { Customer, Product, Transaction } from "../types/pos";
 import {
   applyCustomerRollback,
-  applyShiftRollback,
   applyStockRestoreForDeletedTx,
   shouldRestoreStockOnDelete,
 } from "../utils/transactionRollback";
@@ -32,7 +31,6 @@ function makeTx(overrides: Partial<Transaction> = {}): Transaction {
     id: "tx-1",
     clientTxId: "ctx-1",
     outletId: "out-1",
-    shiftId: "shift-1",
     cashierName: "Budi",
     customerId: "cust-1",
     customerName: "Siti",
@@ -132,22 +130,7 @@ describe("Transaction Delete Stock & Rollback", () => {
     }
   });
 
-  it("rolls back shift sales and customer points safely without going negative", () => {
-    const shift: Shift = {
-      id: "shift-1",
-      outletId: "out-1",
-      cashierName: "Budi",
-      openedAt: "2026-12-11T00:00:00.000Z",
-      openingCashIdr: 200000,
-      expectedCashIdr: 270000,
-      cashSalesIdr: 70000,
-      nonCashSalesIdr: 20000,
-      pettyCashInIdr: 0,
-      pettyCashOutIdr: 0,
-      discrepancyIdr: 0,
-      status: "open",
-      notes: "",
-    };
+  it("rolls back customer spent total and loyalty points safely without going negative", () => {
     const customer: Customer = {
       id: "cust-1",
       outletId: "out-1",
@@ -161,12 +144,8 @@ describe("Transaction Delete Stock & Rollback", () => {
     };
 
     const tx = makeTx();
-    const rolledShift = applyShiftRollback(shift, tx);
     const rolledCustomer = applyCustomerRollback(customer, tx);
 
-    expect(rolledShift.cashSalesIdr).toBe(0);
-    expect(rolledShift.expectedCashIdr).toBe(200000);
-    expect(rolledShift.nonCashSalesIdr).toBe(0);
     expect(rolledCustomer.totalSpentIdr).toBe(0);
     expect(rolledCustomer.points).toBe(3);
   });

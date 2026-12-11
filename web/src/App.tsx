@@ -19,7 +19,6 @@ const pageLoaders: Record<Exclude<AppScreen, "pos">, () => Promise<{ default: Co
   transactions: () =>
     import("./pages/TransactionsPage").then((m) => ({ default: m.TransactionsPage })),
   inventory: () => import("./pages/InventoryPage").then((m) => ({ default: m.InventoryPage })),
-  shifts: () => import("./pages/ShiftsPage").then((m) => ({ default: m.ShiftsPage })),
   reports: () => import("./pages/ReportsPage").then((m) => ({ default: m.ReportsPage })),
   employees: () => import("./pages/EmployeesPage").then((m) => ({ default: m.EmployeesPage })),
   crm: () => import("./pages/CrmPage").then((m) => ({ default: m.CrmPage })),
@@ -28,7 +27,6 @@ const pageLoaders: Record<Exclude<AppScreen, "pos">, () => Promise<{ default: Co
 
 const TransactionsPage = lazy(pageLoaders.transactions);
 const InventoryPage = lazy(pageLoaders.inventory);
-const ShiftsPage = lazy(pageLoaders.shifts);
 const ReportsPage = lazy(pageLoaders.reports);
 const EmployeesPage = lazy(pageLoaders.employees);
 const CrmPage = lazy(pageLoaders.crm);
@@ -244,7 +242,6 @@ function AppContent() {
             {activeScreen === "pos" && <PosPage />}
             {activeScreen === "transactions" && <TransactionsPage />}
             {activeScreen === "inventory" && <InventoryPage />}
-            {activeScreen === "shifts" && <ShiftsPage />}
             {activeScreen === "reports" && <ReportsPage />}
             {activeScreen === "employees" && <EmployeesPage />}
             {activeScreen === "crm" && <CrmPage />}

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   canAccessScreen,
   DEFAULT_ACTION_PIN,
-  DEFAULT_THEME_COLOR,
   getDefaultScreenForRole,
   getStatusBarAppearanceForRole,
   isAdminRole,
@@ -23,7 +22,7 @@ describe("Multi-Device Role Access Permissions", () => {
     expect(getDefaultScreenForRole("cashier")).toBe("pos");
     expect(canAccessScreen("cashier", "pos")).toBe(true);
     expect(canAccessScreen("cashier", "transactions")).toBe(true);
-    expect(canAccessScreen("cashier", "shifts")).toBe(true);
+    expect(canAccessScreen("cashier", "employees")).toBe(true);
     expect(canAccessScreen("cashier", "reports")).toBe(false);
     expect(canAccessScreen("cashier", "inventory")).toBe(false);
   });
@@ -46,31 +45,13 @@ describe("Multi-Device Role Access Permissions", () => {
     expect(verifyActionPin("123", "4567")).toBe(false);
   });
 
-  it("applies yellow status bar only for cashier and warehouse staff", () => {
-    expect(getStatusBarAppearanceForRole(undefined)).toEqual({
-      nativeColorHex: "",
-      themeColor: DEFAULT_THEME_COLOR,
-      lightIcons: false,
-    });
-    expect(getStatusBarAppearanceForRole("owner")).toEqual({
-      nativeColorHex: "",
-      themeColor: DEFAULT_THEME_COLOR,
-      lightIcons: false,
-    });
-    expect(getStatusBarAppearanceForRole("manager")).toEqual({
-      nativeColorHex: "",
-      themeColor: DEFAULT_THEME_COLOR,
-      lightIcons: false,
-    });
-    expect(getStatusBarAppearanceForRole("cashier")).toEqual({
-      nativeColorHex: STAFF_STATUS_BAR_COLOR,
-      themeColor: STAFF_STATUS_BAR_COLOR,
-      lightIcons: true,
-    });
-    expect(getStatusBarAppearanceForRole("warehouse")).toEqual({
-      nativeColorHex: STAFF_STATUS_BAR_COLOR,
-      themeColor: STAFF_STATUS_BAR_COLOR,
-      lightIcons: true,
-    });
+  it("applies yellow status bar across all accounts and roles", () => {
+    for (const role of [undefined, "owner", "manager", "cashier", "warehouse"] as const) {
+      expect(getStatusBarAppearanceForRole(role)).toEqual({
+        nativeColorHex: STAFF_STATUS_BAR_COLOR,
+        themeColor: STAFF_STATUS_BAR_COLOR,
+        lightIcons: true,
+      });
+    }
   });
 });

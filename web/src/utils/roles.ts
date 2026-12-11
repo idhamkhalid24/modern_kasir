@@ -1,9 +1,9 @@
 import type { AppScreen, UserRole } from "../types/pos";
 
 export const ROLE_ALLOWED_SCREENS: Record<UserRole, AppScreen[]> = {
-  owner: ["pos", "transactions", "inventory", "shifts", "reports", "employees", "crm", "settings"],
-  manager: ["pos", "transactions", "inventory", "shifts", "reports", "employees", "crm", "settings"],
-  cashier: ["pos", "transactions", "shifts", "crm", "employees", "settings"],
+  owner: ["pos", "transactions", "inventory", "reports", "employees", "crm", "settings"],
+  manager: ["pos", "transactions", "inventory", "reports", "employees", "crm", "settings"],
+  cashier: ["pos", "transactions", "crm", "employees", "settings"],
   warehouse: ["inventory", "employees", "settings"],
 };
 
@@ -38,19 +38,12 @@ export const DEFAULT_THEME_COLOR = "#0f766e";
 export const STAFF_STATUS_BAR_COLOR = "#FACC15";
 
 export function getStatusBarAppearanceForRole(
-  role: UserRole | undefined,
+  _role: UserRole | undefined,
 ): RoleStatusBarAppearance {
-  if (role && !isAdminRole(role)) {
-    return {
-      nativeColorHex: STAFF_STATUS_BAR_COLOR,
-      themeColor: STAFF_STATUS_BAR_COLOR,
-      lightIcons: true,
-    };
-  }
   return {
-    nativeColorHex: "",
-    themeColor: DEFAULT_THEME_COLOR,
-    lightIcons: false,
+    nativeColorHex: STAFF_STATUS_BAR_COLOR,
+    themeColor: STAFF_STATUS_BAR_COLOR,
+    lightIcons: true,
   };
 }
 

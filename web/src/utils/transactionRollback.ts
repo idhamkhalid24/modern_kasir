@@ -1,4 +1,4 @@
-import type { Customer, Product, Shift, StockMovement, Transaction, TransactionItem } from "../types/pos";
+import type { Customer, Product, StockMovement, Transaction, TransactionItem } from "../types/pos";
 import { calculateBaseStockDeduction } from "./pricing";
 
 export function shouldRestoreStockOnDelete(status: Transaction["status"]): boolean {
@@ -62,61 +62,26 @@ export function applyStockRestoreForDeletedTx(
   return { nextProducts, movements, restoredByProduct };
 }
 
-export function computeShiftAndCustomerRollback(tx: Transaction): {
-  cashRollbackIdr: number;
-  nonCashRollbackIdr: number;
+export function computeCustomerRollback(tx: Transaction): {
   spentRollbackIdr: number;
   pointsRollback: number;
 } {
   if (!shouldRestoreStockOnDelete(tx.status)) {
     return {
-      cashRollbackIdr: 0,
-      nonCashRollbackIdr: 0,
       spentRollbackIdr: 0,
       pointsRollback: 0,
     };
   }
 
-  let cashRollbackIdr = 0;
-  let nonCashRollbackIdr = 0;
-  if (tx.payments.length > 0) {
-    for (const p of tx.payments) {
-      if (p.provider === "cash") {
-        cashRollbackIdr += p.amountIdr;
-      } else {
-        nonCashRollbackIdr += p.amountIdr;
-      }
-    }
-  } else if (tx.paymentMethod === "cash") {
-    cashRollbackIdr = tx.totalIdr;
-  } else {
-    nonCashRollbackIdr = tx.totalIdr;
-  }
-
   return {
-    cashRollbackIdr,
-    nonCashRollbackIdr,
     spentRollbackIdr: tx.totalIdr,
     pointsRollback: Math.floor(tx.totalIdr / 10000),
   };
 }
 
-export function applyShiftRollback(shift: Shift, tx: Transaction): Shift {
-  if (!tx.shiftId || shift.id !== tx.shiftId) return shift;
-  const { cashRollbackIdr, nonCashRollbackIdr } = computeShiftAndCustomerRollback(tx);
-  if (cashRollbackIdr === 0 && nonCashRollbackIdr === 0) return shift;
-
-  return {
-    ...shift,
-    cashSalesIdr: Math.max(0, shift.cashSalesIdr - cashRollbackIdr),
-    nonCashSalesIdr: Math.max(0, shift.nonCashSalesIdr - nonCashRollbackIdr),
-    expectedCashIdr: Math.max(0, shift.expectedCashIdr - cashRollbackIdr),
-  };
-}
-
 export function applyCustomerRollback(customer: Customer, tx: Transaction): Customer {
   if (!tx.customerId || customer.id !== tx.customerId) return customer;
-  const { spentRollbackIdr, pointsRollback } = computeShiftAndCustomerRollback(tx);
+  const { spentRollbackIdr, pointsRollback } = computeCustomerRollback(tx);
   if (spentRollbackIdr === 0 && pointsRollback === 0) return customer;
 
   return {

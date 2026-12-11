@@ -2,7 +2,6 @@ export type AppScreen =
   | "pos"
   | "transactions"
   | "inventory"
-  | "shifts"
   | "reports"
   | "employees"
   | "crm"
@@ -169,7 +168,6 @@ export interface Transaction {
   id: string;
   clientTxId: string;
   outletId: string;
-  shiftId?: string;
   cashierId?: string;
   cashierName: string;
   customerId?: string;
@@ -186,35 +184,6 @@ export interface Transaction {
   notes: string;
   createdAt: string;
   synced: boolean;
-}
-
-export interface Shift {
-  id: string;
-  outletId: string;
-  cashierName: string;
-  openedAt: string;
-  closedAt?: string;
-  openingCashIdr: number;
-  expectedCashIdr: number;
-  actualCashIdr?: number;
-  cashSalesIdr: number;
-  nonCashSalesIdr: number;
-  pettyCashInIdr: number;
-  pettyCashOutIdr: number;
-  discrepancyIdr: number;
-  status: "open" | "closed";
-  notes: string;
-}
-
-export interface CashMovement {
-  id: string;
-  shiftId: string;
-  createdBy: string;
-  movementType: "in" | "out";
-  amountIdr: number;
-  category: string;
-  note: string;
-  createdAt: string;
 }
 
 export interface Customer {

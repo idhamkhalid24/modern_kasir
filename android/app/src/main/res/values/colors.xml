@@ -1,5 +1,6 @@
 <resources>
     <color name="pos_accent">#0F766E</color>
+    <color name="pos_status_bar_yellow">#FACC15</color>
     <color name="pos_bg">#F8FAFC</color>
     <color name="pos_text">#0F172A</color>
 </resources>

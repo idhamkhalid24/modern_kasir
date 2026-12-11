@@ -63,16 +63,17 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, true)
-        @Suppress("DEPRECATION")
-        defaultStatusBarColor = window.statusBarColor
-        defaultLightStatusBars = WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightStatusBars
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        defaultStatusBarColor = getColor(R.color.pos_status_bar_yellow)
+        defaultLightStatusBars = true
 
         PermissionHelper.requestMissingPermissions(this)
 
-        rootContainer = FrameLayout(this)
+        rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(getColor(R.color.pos_bg))
+        }
         statusBarScrim = View(this).apply {
-            setBackgroundColor(Color.TRANSPARENT)
+            setBackgroundColor(defaultStatusBarColor)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
@@ -88,12 +89,13 @@ class MainActivity : AppCompatActivity() {
         rootContainer.addView(statusBarScrim)
         rootContainer.addView(webView)
         setContentView(rootContainer)
+        applyStatusBarAppearance("#FACC15", true)
 
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
             )
-            // Isi area status bar edge-to-edge (Android 15+) agar warna bisa berubah mengikuti role Kasir/Owner
+            // Isi area status bar edge-to-edge agar warna kuning tampil konsisten di semua versi Android
             (statusBarScrim.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 if (lp.height != bars.top) {
                     lp.height = bars.top
@@ -110,7 +112,7 @@ class MainActivity : AppCompatActivity() {
                     webView.layoutParams = lp
                 }
             }
-            insets
+            WindowInsetsCompat.CONSUMED
         }
 
         activeWebViewRef = WeakReference(webView)
@@ -239,24 +241,22 @@ class MainActivity : AppCompatActivity() {
     fun applyStatusBarAppearance(colorHex: String?, lightIcons: Boolean) {
         val trimmed = colorHex?.trim().orEmpty()
         val insetsController = WindowInsetsControllerCompat(window, window.decorView)
-        if (trimmed.isEmpty()) {
-            statusBarScrim.setBackgroundColor(Color.TRANSPARENT)
-            @Suppress("DEPRECATION")
-            window.statusBarColor = defaultStatusBarColor
-            insetsController.isAppearanceLightStatusBars = defaultLightStatusBars
-            return
+        val resolvedColor = if (trimmed.isEmpty()) {
+            defaultStatusBarColor
+        } else {
+            try {
+                Color.parseColor(trimmed)
+            } catch (_: IllegalArgumentException) {
+                defaultStatusBarColor
+            }
         }
-        try {
-            val parsedColor = Color.parseColor(trimmed)
-            statusBarScrim.setBackgroundColor(parsedColor)
-            @Suppress("DEPRECATION")
-            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-            @Suppress("DEPRECATION")
-            window.statusBarColor = parsedColor
-            insetsController.isAppearanceLightStatusBars = lightIcons
-        } catch (_: IllegalArgumentException) {
-            statusBarScrim.setBackgroundColor(Color.TRANSPARENT)
-        }
+        val resolvedLightIcons = if (trimmed.isEmpty()) defaultLightStatusBars else lightIcons
+        statusBarScrim.setBackgroundColor(resolvedColor)
+        @Suppress("DEPRECATION")
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = resolvedColor
+        insetsController.isAppearanceLightStatusBars = resolvedLightIcons
     }
 
     private fun loadAppUrl() {

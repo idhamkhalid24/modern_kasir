@@ -74,3 +74,28 @@ export async function idbSet<T>(key: string, value: T): Promise<void> {
     // ignore
   }
 }
+
+export async function idbDelete(key: string): Promise<void> {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem(LS_PREFIX + key);
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const db = await openIdb();
+    if (db) {
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(STORE_KV, "readwrite");
+        const store = tx.objectStore(STORE_KV);
+        store.delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    }
+  } catch {
+    // ignore
+  }
+}

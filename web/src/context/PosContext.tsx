@@ -8,7 +8,6 @@ import {
   DEMO_OUTLETS,
   DEMO_PRODUCTS,
   DEMO_PROMOS,
-  DEMO_SHIFT,
   DEMO_STOCK_MOVEMENTS,
   DEMO_TRANSACTIONS,
   DEMO_VOID_REQUESTS,
@@ -26,7 +25,7 @@ import {
   fetchGitHubBrandConfig,
   type UpdateCheckResult,
 } from "../services/githubSync";
-import { idbGet, idbSet } from "../services/storage";
+import { idbDelete, idbGet, idbSet } from "../services/storage";
 import {
   getEffectiveIntegrations,
   getSupabaseClient,
@@ -38,7 +37,6 @@ import type {
   AttendanceUnlockRequest,
   BrandConfig,
   CartItem,
-  CashMovement,
   Category,
   Customer,
   DailyClosing,
@@ -51,7 +49,6 @@ import type {
   Product,
   Promo,
   RuntimeIntegrations,
-  Shift,
   StockMovement,
   Transaction,
   VoidRequest,
@@ -79,7 +76,6 @@ import {
 import {
   aggregateRestoredStockByProduct,
   applyCustomerRollback,
-  applyShiftRollback,
   applyStockRestoreForDeletedTx,
   shouldRestoreStockOnDelete,
 } from "../utils/transactionRollback";
@@ -164,13 +160,6 @@ interface PosContextValue {
   holdOrders: HoldOrder[];
   holdCurrentCart: (label?: string) => void;
   resumeHoldOrder: (holdId: string) => void;
-
-  activeShift: Shift | null;
-  shiftHistory: Shift[];
-  cashMovements: CashMovement[];
-  openShift: (openingCashIdr: number, notes?: string) => Promise<void>;
-  addCashMovement: (type: "in" | "out", amountIdr: number, category: string, note: string) => Promise<void>;
-  closeShift: (actualCashIdr: number, notes?: string) => Promise<void>;
 
   transactions: Transaction[];
   offlineQueueCount: number;
@@ -349,9 +338,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const [manualDiscountIdr, setManualDiscountIdr] = useState<number>(0);
   const [holdOrders, setHoldOrders] = useState<HoldOrder[]>([]);
 
-  const [activeShift, setActiveShift] = useState<Shift | null>(DEMO_SHIFT);
-  const [shiftHistory, setShiftHistory] = useState<Shift[]>([]);
-  const [cashMovements, setCashMovements] = useState<CashMovement[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>(DEMO_TRANSACTIONS);
   const [offlineQueue, setOfflineQueue] = useState<Transaction[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovement[]>(DEMO_STOCK_MOVEMENTS);
@@ -419,9 +405,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         savedQueue,
         savedCart,
         savedHolds,
-        savedShift,
-        savedShiftHist,
-        savedCashMovs,
         savedStockMovs,
         savedCustomers,
         savedPromos,
@@ -440,9 +423,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         idbGet<Transaction[]>("offlineQueue", []),
         idbGet<CartItem[]>("cart", []),
         idbGet<HoldOrder[]>("holdOrders", []),
-        idbGet<Shift | null>("activeShift", DEMO_SHIFT),
-        idbGet<Shift[]>("shiftHistory", []),
-        idbGet<CashMovement[]>("cashMovements", []),
         idbGet<StockMovement[]>("stockMovements", DEMO_STOCK_MOVEMENTS),
         idbGet<Customer[]>("customers", DEMO_CUSTOMERS),
         idbGet<Promo[]>("promos", DEMO_PROMOS),
@@ -453,6 +433,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         idbGet<Employee[]>("employees", DEMO_EMPLOYEES),
         idbGet<Record<string, PricingMode>>("outletPricingModes", {}),
         idbGet<Record<string, string>>("outletActionPins", {}),
+      ]);
+      // Hapus sisa data Shift & Kas lama di IndexedDB/localStorage perangkat
+      void Promise.all([
+        idbDelete("activeShift"),
+        idbDelete("shiftHistory"),
+        idbDelete("cashMovements"),
       ]);
       if (!alive) return;
       outletPricingModesRef.current = savedOutletModes;
@@ -472,9 +458,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       setOfflineQueue(savedQueue);
       setCart(savedCart);
       setHoldOrders(savedHolds);
-      setActiveShift(savedShift);
-      setShiftHistory(savedShiftHist);
-      setCashMovements(savedCashMovs);
       setStockMovements(savedStockMovs);
       setCustomers(savedCustomers);
       setPromos(savedPromos);
@@ -512,18 +495,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     if (!hydratedRef.current) return;
     idbSet("holdOrders", holdOrders);
   }, [holdOrders]);
-  useEffect(() => {
-    if (!hydratedRef.current) return;
-    idbSet("activeShift", activeShift);
-  }, [activeShift]);
-  useEffect(() => {
-    if (!hydratedRef.current) return;
-    idbSet("shiftHistory", shiftHistory);
-  }, [shiftHistory]);
-  useEffect(() => {
-    if (!hydratedRef.current) return;
-    idbSet("cashMovements", cashMovements);
-  }, [cashMovements]);
   useEffect(() => {
     if (!hydratedRef.current) return;
     idbSet("stockMovements", stockMovements);
@@ -641,7 +612,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         custRes,
         promoRes,
         txRes,
-        shiftRes,
         profRes,
         attRes,
         unlockRes,
@@ -669,14 +639,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           ? supabase.from("promos").select("*").eq("outlet_id", outletId)
           : Promise.resolve({ data: null }),
         wanted.has("transactions") ? fetchTransactions() : Promise.resolve({ data: null }),
-        wanted.has("shifts")
-          ? supabase
-              .from("shifts")
-              .select("*")
-              .eq("outlet_id", outletId)
-              .order("opened_at", { ascending: false })
-              .limit(10)
-          : Promise.resolve({ data: null }),
         options?.prefetchedProfiles
           ? Promise.resolve({ data: options.prefetchedProfiles })
           : wanted.has("profiles")
@@ -807,7 +769,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             id: t.id,
             clientTxId: t.client_tx_id,
             outletId: t.outlet_id,
-            shiftId: t.shift_id || undefined,
             cashierId: t.cashier_id || undefined,
             cashierName: t.cashier_name,
             customerId: t.customer_id || undefined,
@@ -851,27 +812,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             synced: true,
           })),
         );
-      }
-      if (shiftRes.data) {
-        const mapped = shiftRes.data.map((s) => ({
-          id: s.id,
-          outletId: s.outlet_id,
-          cashierName: s.cashier_name,
-          openedAt: s.opened_at,
-          closedAt: s.closed_at || undefined,
-          openingCashIdr: Number(s.opening_cash_idr),
-          expectedCashIdr: Number(s.expected_cash_idr),
-          actualCashIdr: s.actual_cash_idr !== null ? Number(s.actual_cash_idr) : undefined,
-          cashSalesIdr: Number(s.cash_sales_idr),
-          nonCashSalesIdr: Number(s.non_cash_sales_idr),
-          pettyCashInIdr: Number(s.petty_cash_in_idr),
-          pettyCashOutIdr: Number(s.petty_cash_out_idr),
-          discrepancyIdr: Number(s.discrepancy_idr),
-          status: s.status,
-          notes: s.notes || "",
-        })) as Shift[];
-        setActiveShift(mapped.find((s) => s.status === "open") || null);
-        setShiftHistory(mapped.filter((s) => s.status === "closed"));
       }
       if (profRes.data && profRes.data.length > 0) {
         setEmployees(
@@ -1161,9 +1101,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       )
       .on("postgres_changes", { event: "*", schema: "public", table: "transactions", filter }, () =>
         scheduleSync("transactions"),
-      )
-      .on("postgres_changes", { event: "*", schema: "public", table: "shifts", filter }, () =>
-        scheduleSync("shifts"),
       )
       .on("postgres_changes", { event: "*", schema: "public", table: "customers", filter }, () =>
         scheduleSync("customers"),
@@ -1785,130 +1722,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     [holdOrders, products, activeOutlet.pricingMode, notify],
   );
 
-  // Shifts
-  const openShift = useCallback(
-    async (openingCashIdr: number, notes = "") => {
-      const shift: Shift = {
-        id: generateUuid(),
-        outletId: activeOutlet.id,
-        cashierName: currentUser?.fullName || "Kasir",
-        openedAt: new Date().toISOString(),
-        openingCashIdr,
-        expectedCashIdr: openingCashIdr,
-        cashSalesIdr: 0,
-        nonCashSalesIdr: 0,
-        pettyCashInIdr: 0,
-        pettyCashOutIdr: 0,
-        discrepancyIdr: 0,
-        status: "open",
-        notes,
-      };
-      setActiveShift(shift);
-      if (supabase && supabaseUserId) {
-        await supabase.from("shifts").insert({
-          id: shift.id,
-          outlet_id: shift.outletId,
-          cashier_name: shift.cashierName,
-          opening_cash_idr: shift.openingCashIdr,
-          expected_cash_idr: shift.expectedCashIdr,
-          status: "open",
-          notes: shift.notes,
-        });
-      }
-      notify("success", "Shift kasir berhasil dibuka");
-    },
-    [activeOutlet.id, currentUser?.fullName, supabase, supabaseUserId, notify],
-  );
-
-  const addCashMovement = useCallback(
-    async (type: "in" | "out", amountIdr: number, category: string, note: string) => {
-      if (!activeShift) {
-        notify("warning", "Buka shift terlebih dahulu");
-        return;
-      }
-      const mov: CashMovement = {
-        id: generateUuid(),
-        shiftId: activeShift.id,
-        createdBy: currentUser?.fullName || "Kasir",
-        movementType: type,
-        amountIdr,
-        category,
-        note,
-        createdAt: new Date().toISOString(),
-      };
-      setCashMovements((prev) => [mov, ...prev]);
-      setActiveShift((prev) =>
-        prev
-          ? {
-              ...prev,
-              pettyCashInIdr: prev.pettyCashInIdr + (type === "in" ? amountIdr : 0),
-              pettyCashOutIdr: prev.pettyCashOutIdr + (type === "out" ? amountIdr : 0),
-              expectedCashIdr: prev.expectedCashIdr + (type === "in" ? amountIdr : -amountIdr),
-            }
-          : prev,
-      );
-      if (supabase && supabaseUserId) {
-        await supabase.from("cash_movements").insert({
-          id: mov.id,
-          outlet_id: activeOutlet.id,
-          shift_id: activeShift.id,
-          created_by: mov.createdBy,
-          movement_type: type,
-          amount_idr: amountIdr,
-          category,
-          note,
-        });
-      }
-      notify("success", `Kas ${type === "in" ? "Masuk" : "Keluar"} dicatat`);
-    },
-    [activeShift, currentUser?.fullName, supabase, supabaseUserId, activeOutlet.id, notify],
-  );
-
-  const closeShift = useCallback(
-    async (actualCashIdr: number, notes = "") => {
-      if (!activeShift) return;
-      const discrepancy = actualCashIdr - activeShift.expectedCashIdr;
-      const closed: Shift = {
-        ...activeShift,
-        closedAt: new Date().toISOString(),
-        actualCashIdr,
-        discrepancyIdr: discrepancy,
-        status: "closed",
-        notes: notes || activeShift.notes,
-      };
-      setShiftHistory((prev) => [closed, ...prev]);
-      setActiveShift(null);
-
-      if (supabase && supabaseUserId) {
-        await supabase
-          .from("shifts")
-          .update({
-            closed_at: closed.closedAt,
-            actual_cash_idr: actualCashIdr,
-            discrepancy_idr: discrepancy,
-            status: "closed",
-            notes: closed.notes,
-          })
-          .eq("id", closed.id);
-        await invokeEdgeFunction(supabase, "notify-event", {
-          event_type: "shift_closed",
-          outlet_id: activeOutlet.id,
-          payload: {
-            cashier_name: closed.cashierName,
-            opening_cash_idr: closed.openingCashIdr,
-            cash_sales_idr: closed.cashSalesIdr,
-            non_cash_sales_idr: closed.nonCashSalesIdr,
-            expected_cash_idr: closed.expectedCashIdr,
-            actual_cash_idr: actualCashIdr,
-            discrepancy_idr: discrepancy,
-          },
-        });
-      }
-      notify("success", "Shift ditutup & rekap dikirim ke Bot Telegram / Owner");
-    },
-    [activeShift, supabase, supabaseUserId, activeOutlet.id, notify],
-  );
-
   // Sync offline transactions to Supabase RPC
   const pushTransactionToSupabase = useCallback(
     async (tx: Transaction): Promise<{ ok: boolean; lowStocks: Array<{ name: string; stock_qty: number; min_stock: number }> }> => {
@@ -1916,7 +1729,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       const safeCashierId = resolveValidProfileUuid(tx.cashierId, employees);
       const { data, error } = await supabase.rpc("process_pos_checkout", {
         p_outlet_id: tx.outletId,
-        p_shift_id: tx.shiftId || null,
+        p_shift_id: null,
         p_cashier_id: safeCashierId,
         p_cashier_name: tx.cashierName,
         p_customer_id: tx.customerId || null,
@@ -2079,7 +1892,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         id: txId,
         clientTxId,
         outletId: activeOutlet.id,
-        shiftId: activeShift?.id,
         cashierId: currentUser?.id,
         cashierName: currentUser?.fullName || "Kasir",
         customerId: customer?.id,
@@ -2134,25 +1946,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           }),
           ...prev,
         ]);
-
-        // Update shift & customer points lokal
-        const cashSum = input.payments
-          .filter((p) => p.provider === "cash")
-          .reduce((s, p) => s + p.amountIdr, 0);
-        const nonCashSum = input.payments
-          .filter((p) => p.provider !== "cash")
-          .reduce((s, p) => s + p.amountIdr, 0);
-
-        setActiveShift((prev) =>
-          prev
-            ? {
-                ...prev,
-                cashSalesIdr: prev.cashSalesIdr + cashSum,
-                nonCashSalesIdr: prev.nonCashSalesIdr + nonCashSum,
-                expectedCashIdr: prev.expectedCashIdr + cashSum,
-              }
-            : prev,
-        );
 
         if (customer) {
           setCustomers((prev) =>
@@ -2246,7 +2039,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       activeOutlet.id,
       activeOutlet.pricingMode,
       activeOutlet.taxRateBps,
-      activeShift?.id,
       currentUser?.id,
       currentUser?.fullName,
       manualDiscountIdr,
@@ -2286,9 +2078,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             ? { ...p, stockQty: Math.round((p.stockQty - deducted) * 1000) / 1000 }
             : p;
         }),
-      );
-      setActiveShift((prev) =>
-        prev ? { ...prev, nonCashSalesIdr: prev.nonCashSalesIdr + tx.totalIdr } : prev,
       );
       notify("success", `Simulasi Midtrans ${tx.invoiceNo} LUNAS & stok terpotong`);
     },
@@ -2436,7 +2225,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           let { data: liveTx, error: fetchErr } = await supabase
             .from("transactions")
             .select(
-              "id, status, shift_id, customer_id, total_idr, invoice_no, payment_method, transaction_items(product_id, qty, conversion_qty, base_qty_deducted), payments(provider, amount_idr)",
+              "id, status, customer_id, total_idr, invoice_no, transaction_items(product_id, qty, conversion_qty, base_qty_deducted)",
             )
             .eq("outlet_id", activeOutlet.id)
             .eq("client_tx_id", tx.clientTxId)
@@ -2446,7 +2235,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             const byIdRes = await supabase
               .from("transactions")
               .select(
-                "id, status, shift_id, customer_id, total_idr, invoice_no, payment_method, transaction_items(product_id, qty, conversion_qty, base_qty_deducted), payments(provider, amount_idr)",
+                "id, status, customer_id, total_idr, invoice_no, transaction_items(product_id, qty, conversion_qty, base_qty_deducted)",
               )
               .eq("outlet_id", activeOutlet.id)
               .eq("id", tx.id)
@@ -2538,40 +2327,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
               }
             }
 
-            const livePays = (liveTx.payments || []) as Array<{ provider: string; amount_idr: number }>;
-            let cashSub = 0;
-            let nonCashSub = 0;
-            if (livePays.length > 0) {
-              for (const p of livePays) {
-                if (p.provider === "cash") cashSub += Number(p.amount_idr || 0);
-                else nonCashSub += Number(p.amount_idr || 0);
-              }
-            } else if (liveTx.payment_method === "cash") {
-              cashSub = Number(liveTx.total_idr || 0);
-            } else {
-              nonCashSub = Number(liveTx.total_idr || 0);
-            }
-
-            if (liveTx.shift_id) {
-              const { data: shiftRow } = await supabase
-                .from("shifts")
-                .select("cash_sales_idr, non_cash_sales_idr, expected_cash_idr")
-                .eq("id", liveTx.shift_id)
-                .eq("outlet_id", activeOutlet.id)
-                .maybeSingle();
-              if (shiftRow) {
-                await supabase
-                  .from("shifts")
-                  .update({
-                    cash_sales_idr: Math.max(0, Number(shiftRow.cash_sales_idr) - cashSub),
-                    non_cash_sales_idr: Math.max(0, Number(shiftRow.non_cash_sales_idr) - nonCashSub),
-                    expected_cash_idr: Math.max(0, Number(shiftRow.expected_cash_idr) - cashSub),
-                  })
-                  .eq("id", liveTx.shift_id)
-                  .eq("outlet_id", activeOutlet.id);
-              }
-            }
-
             if (liveTx.customer_id) {
               const { data: custRow } = await supabase
                 .from("customers")
@@ -2626,8 +2381,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       if (movements.length > 0) {
         setStockMovements((prev) => [...movements, ...prev]);
       }
-      setActiveShift((prev) => (prev ? applyShiftRollback(prev, tx) : prev));
-      setShiftHistory((prev) => prev.map((s) => applyShiftRollback(s, tx)));
       setCustomers((prev) => prev.map((c) => applyCustomerRollback(c, tx)));
       setTransactions((prev) =>
         prev.filter((item) => item.id !== tx.id && item.clientTxId !== tx.clientTxId),
@@ -3331,12 +3084,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         holdOrders,
         holdCurrentCart,
         resumeHoldOrder,
-        activeShift,
-        shiftHistory,
-        cashMovements,
-        openShift,
-        addCashMovement,
-        closeShift,
         transactions,
         offlineQueueCount: offlineQueue.length,
         syncOfflineQueue,

@@ -281,7 +281,7 @@ export function TransactionsPage() {
             </div>
             <p className="mb-3 text-xs text-text-muted">
               {shouldRestoreStockOnDelete(deleteTarget.status)
-                ? "Transaksi akan dihapus dari riwayat, omzet shift disesuaikan, dan stok barang di bawah ini akan dikembalikan otomatis:"
+                ? "Transaksi akan dihapus dari riwayat dan stok barang di bawah ini akan dikembalikan otomatis:"
                 : deleteTarget.status === "pending_payment"
                   ? "Transaksi belum lunas ini akan dihapus dari riwayat (stok tidak berubah karena belum terpotong)."
                   : "Transaksi yang sudah dibatalkan ini akan dihapus dari riwayat (stok tidak berubah)."}

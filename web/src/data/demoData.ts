@@ -6,7 +6,6 @@ import type {
   Outlet,
   Product,
   Promo,
-  Shift,
   StockMovement,
   Transaction,
   VoidRequest,
@@ -300,28 +299,11 @@ export const DEMO_PROMOS: Promo[] = [
   },
 ];
 
-export const DEMO_SHIFT: Shift = {
-  id: "shift-demo-1",
-  outletId: "outlet-demo-1",
-  cashierName: "Budi Santoso (Owner)",
-  openedAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
-  openingCashIdr: 300000,
-  expectedCashIdr: 374500,
-  cashSalesIdr: 74500,
-  nonCashSalesIdr: 122000,
-  pettyCashInIdr: 0,
-  pettyCashOutIdr: 0,
-  discrepancyIdr: 0,
-  status: "open",
-  notes: "Shift pagi",
-};
-
 export const DEMO_TRANSACTIONS: Transaction[] = [
   {
     id: "tx-demo-1",
     clientTxId: "11111111-1111-4111-8111-111111111111",
     outletId: "outlet-demo-1",
-    shiftId: "shift-demo-1",
     cashierName: "Budi Santoso (Owner)",
     customerName: "Umum",
     invoiceNo: "INV-261210-1001",
@@ -358,7 +340,6 @@ export const DEMO_TRANSACTIONS: Transaction[] = [
     id: "tx-demo-2",
     clientTxId: "22222222-2222-4222-8222-222222222222",
     outletId: "outlet-demo-1",
-    shiftId: "shift-demo-1",
     cashierName: "Budi Santoso (Owner)",
     customerId: "cust-1",
     customerName: "Ibu Dewi (Warung Berkah)",

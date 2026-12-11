@@ -7,7 +7,6 @@ export type LiveSyncSection =
   | "customers"
   | "promos"
   | "transactions"
-  | "shifts"
   | "profiles"
   | "attendances"
   | "unlockRequests"
@@ -19,7 +18,6 @@ export const ALL_LIVE_SYNC_SECTIONS: readonly LiveSyncSection[] = [
   "customers",
   "promos",
   "transactions",
-  "shifts",
   "profiles",
   "attendances",
   "unlockRequests",

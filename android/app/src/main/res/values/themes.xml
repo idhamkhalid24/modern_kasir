@@ -3,6 +3,7 @@
         <item name="colorPrimary">@color/pos_accent</item>
         <item name="colorPrimaryVariant">@color/pos_accent</item>
         <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="android:statusBarColor">@color/pos_accent</item>
+        <item name="android:statusBarColor">@color/pos_status_bar_yellow</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

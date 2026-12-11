@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   BarChart3,
   Boxes,
-  Clock,
   CreditCard,
   History,
   KeyRound,
@@ -34,7 +33,6 @@ const NAV_ITEMS: NavItem[] = [
   { id: "pos", label: "Kasir", icon: ShoppingCart, mobilePrimary: true },
   { id: "transactions", label: "Riwayat", icon: History, mobilePrimary: true },
   { id: "inventory", label: "Produk & Stok", icon: Boxes, mobilePrimary: true },
-  { id: "shifts", label: "Shift & Kas", icon: Clock },
   { id: "reports", label: "Laporan", icon: BarChart3 },
   { id: "employees", label: "Karyawan", icon: Users },
   { id: "crm", label: "Pelanggan & Promo", icon: Tag },
@@ -70,7 +68,6 @@ export function LayoutShell({
     isDemoMode,
     offlineQueueCount,
     syncOfflineQueue,
-    activeShift,
     transactionGate,
     attendanceUnlockRequests,
     updateState,
@@ -215,7 +212,7 @@ export function LayoutShell({
           <div className="flex items-center justify-between text-[11px] text-text-muted">
             <span>{isDemoMode ? "Mode Demo Lokal" : "Cloud Supabase"}</span>
             <span className="font-mono">
-              {gateBadge ? gateBadge.label : activeShift ? "Shift Buka" : "Siap"}
+              {gateBadge ? gateBadge.label : "Siap"}
             </span>
           </div>
         </div>

@@ -20,6 +20,8 @@ import { getDeviceGpsCoordinates } from "../services/androidBridge";
 import type { UserRole } from "../types/pos";
 import {
   formatDateKeyId,
+  getClockInOnDate,
+  getClosingStatusForUserToday,
   getLocalDateKey,
   validateAttendanceLocation,
 } from "../utils/attendancePolicy";
@@ -34,6 +36,7 @@ export function EmployeesPage() {
     createStaffAccount,
     attendances,
     attendanceUnlockRequests,
+    dailyClosings,
     transactionGate,
     clockAttendance,
     adminSaveManualAttendance,
@@ -41,12 +44,14 @@ export function EmployeesPage() {
     requestAttendanceUnlock,
     reviewAttendanceUnlock,
     deleteAttendanceUnlock,
+    closeTransactionsToday,
+    cancelClosingToday,
     confirmActionPin,
     notify,
   } = usePos();
 
   const canManageStaff = isAdminRole(currentUser?.role);
-  const [activeTab, setActiveTab] = useState<"staff" | "attendance" | "unlock">(
+  const [activeTab, setActiveTab] = useState<"staff" | "attendance" | "unlock" | "closing">(
     canManageStaff ? "staff" : "attendance",
   );
 
@@ -84,6 +89,74 @@ export function EmployeesPage() {
   const [manualTime, setManualTime] = useState("08:00");
   const [manualClockType, setManualClockType] = useState<"in" | "out">("in");
   const [manualNote, setManualNote] = useState("");
+  const [closingTarget, setClosingTarget] = useState<string>("global");
+  const [closingNote, setClosingNote] = useState("");
+  const [closingBusy, setClosingBusy] = useState(false);
+
+  const staffUsers = useMemo(
+    () => employees.filter((e) => e.isActive && !isAdminRole(e.role)),
+    [employees],
+  );
+
+  const selectedClosingEmp =
+    closingTarget !== "global" ? staffUsers.find((e) => e.id === closingTarget) || null : null;
+
+  const activeClosingForSelection = useMemo(() => {
+    if (closingTarget === "global") {
+      const globalRow = dailyClosings.find(
+        (c) => c.isClosed && c.dateKey === todayDateKey && c.scope === "global",
+      );
+      return {
+        isClosed: Boolean(globalRow),
+        mode: globalRow ? ("global" as const) : ("none" as const),
+        closing: globalRow || null,
+      };
+    }
+    return getClosingStatusForUserToday({
+      user: selectedClosingEmp,
+      closings: dailyClosings,
+    });
+  }, [closingTarget, dailyClosings, todayDateKey, selectedClosingEmp]);
+
+  const handleAdminCloseToday = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (closingBusy) return;
+    const label =
+      closingTarget === "global"
+        ? "Tutup transaksi SEMUA STAF (Closing Global) hari ini"
+        : `Tutup transaksi untuk ${selectedClosingEmp?.fullName || "staf"}`;
+    if (!(await confirmActionPin(label))) return;
+    setClosingBusy(true);
+    try {
+      const res = await closeTransactionsToday({
+        scope: closingTarget === "global" ? "global" : "user",
+        targetEmployeeId: selectedClosingEmp?.id,
+        note: closingNote,
+      });
+      if (res.ok) setClosingNote("");
+    } finally {
+      setClosingBusy(false);
+    }
+  };
+
+  const handleAdminCancelClosing = async () => {
+    const closing = activeClosingForSelection.closing;
+    if (!closing || closingBusy) return;
+    const label =
+      closingTarget === "global"
+        ? "Batal Closing Global hari ini"
+        : `Batal Closing untuk ${selectedClosingEmp?.fullName || "staf"}`;
+    if (!(await confirmActionPin(label))) return;
+    setClosingBusy(true);
+    try {
+      await cancelClosingToday({
+        closingId: closing.id,
+        targetEmployee: selectedClosingEmp,
+      });
+    } finally {
+      setClosingBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!manualEmpId && employees.length > 0) {
@@ -263,11 +336,13 @@ export function EmployeesPage() {
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-lg font-bold text-text">
-            {canManageStaff ? "Kelola Karyawan, Absensi & Buka Fitur" : "Absensi Karyawan"}
+            {canManageStaff
+              ? "Kelola Karyawan, Absensi & Tutup Transaksi"
+              : "Absensi Karyawan"}
           </h1>
           <p className="text-xs text-text-muted">
             {canManageStaff
-              ? "Kelola akun staf, pantau/input absensi radius GPS, dan setujui permohonan buka fitur libur."
+              ? "Kelola akun staf, pantau/input absensi GPS, setujui buka fitur, dan closing transaksi."
               : `Absen masuk wajib dalam radius ${activeOutlet.attendanceRadiusM}m dari titik kantor.`}
           </p>
         </div>
@@ -305,6 +380,15 @@ export function EmployeesPage() {
                   {pendingUnlockCount}
                 </span>
               )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("closing")}
+              className={`rounded-sm px-3 py-1.5 ${
+                tabToRender === "closing" ? "bg-accent text-on-accent" : "text-text-muted"
+              }`}
+            >
+              4. Tutup Transaksi
             </button>
           </div>
         )}
@@ -347,7 +431,7 @@ export function EmployeesPage() {
                   onChange={(e) => setRole(e.target.value as UserRole)}
                   className="w-full rounded-md border border-border-input px-3 py-2 text-sm font-medium"
                 >
-                  <option value="cashier">Kasir (Hanya Kasir, Riwayat, Shift, Pelanggan)</option>
+                  <option value="cashier">Kasir (Hanya Kasir, Riwayat, Absen, Pelanggan)</option>
                   <option value="warehouse">Gudang (Hanya Produk, Stok Opname, Supplier)</option>
                   <option value="manager">Manager (Semua Fitur Toko)</option>
                   <option value="owner">Owner (Akses Penuh)</option>
@@ -920,6 +1004,145 @@ export function EmployeesPage() {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab 4: Tutup Transaksi Harian / Closing Admin */}
+      {canManageStaff && tabToRender === "closing" && (
+        <div className="space-y-4 rounded-lg border border-border bg-surface p-5 shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2 font-bold text-text">
+                <Lock className="h-5 w-5 text-danger" />
+                <span>Tutup Transaksi Hari Ini (Closing Admin)</span>
+              </div>
+              <p className="mt-0.5 text-xs text-text-muted">
+                Tanggal {formatDateKeyId(todayDateKey)}. Closing mengunci transaksi staff (bisa pilih
+                Semua Staff / Global atau Per User).
+              </p>
+            </div>
+            <span
+              className={`rounded-pill px-2.5 py-0.5 text-xs font-bold ${
+                activeClosingForSelection.isClosed
+                  ? "bg-red-50 text-danger"
+                  : "bg-emerald-50 text-success"
+              }`}
+            >
+              {activeClosingForSelection.isClosed ? "Sudah Closing" : "Belum Closing"}
+            </span>
+          </div>
+
+          <form onSubmit={handleAdminCloseToday} className="space-y-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-text-muted">
+                Target Penutupan Transaksi
+              </label>
+              <select
+                value={closingTarget}
+                onChange={(e) => setClosingTarget(e.target.value)}
+                className="w-full rounded-md border border-border-input bg-surface px-3 py-2 text-sm font-medium"
+              >
+                <option value="global">Semua Staff (Global)</option>
+                {staffUsers.map((emp) => {
+                  const st = getClosingStatusForUserToday({ user: emp, closings: dailyClosings });
+                  const att = getClockInOnDate(attendances, emp, todayDateKey);
+                  const statusLabel = st.isClosed
+                    ? st.mode === "global"
+                      ? "SUDAH CLOSING GLOBAL"
+                      : "SUDAH CLOSING"
+                    : att
+                      ? "SUDAH ABSEN"
+                      : "BELUM ABSEN";
+                  return (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.fullName} ({ROLE_LABELS[emp.role]}) - {statusLabel}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            <input
+              value={closingNote}
+              onChange={(e) => setClosingNote(e.target.value)}
+              placeholder="Catatan penutupan transaksi (opsional)"
+              className="w-full rounded-md border border-border px-3 py-2 text-sm"
+            />
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="submit"
+                disabled={activeClosingForSelection.isClosed || closingBusy}
+                className="flex items-center justify-center gap-1.5 rounded-md bg-danger py-2.5 text-sm font-bold text-white disabled:opacity-45"
+              >
+                <Lock className="h-4 w-4" />
+                <span>Tutup Transaksi (Closing)</span>
+              </button>
+              <button
+                type="button"
+                disabled={!activeClosingForSelection.isClosed || closingBusy}
+                onClick={() => void handleAdminCancelClosing()}
+                className="flex items-center justify-center gap-1.5 rounded-md border border-border bg-bg py-2.5 text-sm font-bold text-text hover:border-accent disabled:opacity-45"
+              >
+                <Unlock className="h-4 w-4 text-accent" />
+                <span>Batal Closing</span>
+              </button>
+            </div>
+          </form>
+
+          {staffUsers.length > 0 && (
+            <div className="space-y-1.5 border-t border-border pt-3">
+              <div className="text-xs font-bold uppercase text-text-muted">
+                Status Staf Hari Ini ({formatDateKeyId(todayDateKey)})
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {staffUsers.map((emp) => {
+                  const st = getClosingStatusForUserToday({ user: emp, closings: dailyClosings });
+                  const att = getClockInOnDate(attendances, emp, todayDateKey);
+                  return (
+                    <div
+                      key={emp.id}
+                      onClick={() => setClosingTarget(emp.id)}
+                      className={`flex cursor-pointer items-center justify-between rounded-md border p-2.5 text-xs ${
+                        closingTarget === emp.id
+                          ? "border-accent bg-teal-50/40"
+                          : "border-border bg-bg"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-text">{emp.fullName}</div>
+                        <div className="text-[11px] text-text-muted">
+                          {att
+                            ? `Absen ${new Date(att.createdAt).toLocaleTimeString("id-ID", {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })} WIB`
+                            : "Belum absen masuk"}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-pill px-2 py-0.5 text-[10px] font-bold ${
+                          st.isClosed
+                            ? "bg-emerald-100 text-success"
+                            : att
+                              ? "bg-amber-100 text-warning"
+                              : "bg-red-100 text-danger"
+                        }`}
+                      >
+                        {st.isClosed
+                          ? st.mode === "global"
+                            ? "Closing Global"
+                            : "Closing"
+                          : att
+                            ? "Aktif"
+                            : "Belum Absen"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
